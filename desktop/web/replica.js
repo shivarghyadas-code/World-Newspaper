@@ -197,7 +197,7 @@
     let y = at.y;
     const hsize = (opts.big ? 70 : s >= 3 ? 56 : s === 2 ? 44 : 34) * K;
     ctx.font = font(hsize, true);
-    const hl = lines(opts.title || st.title, w).slice(0, opts.big ? 4 : 5);
+    const hl = opts.noHead ? [] : lines(opts.title || st.title, w).slice(0, opts.big ? 4 : 5);
     const photoH = st.pic && opts.photo ? Math.round(w * (s === 1 ? 0.72 : s >= 4 ? 0.44 : s === 3 ? 0.5 : 0.58)) : 0;
     const need = hl.length * hsize * 1.12 + 14 * K + photoH + (photoH ? 60 * K : 0) + LEAD * 6;
     if (y + need > pg.bottom()) return null;
@@ -261,6 +261,9 @@
 
   // ---------------------------------------------------------------- the whole paper
   async function build(paper, day, host) {
+    if (paper.todays) {
+      try { if (await buildPrint(paper, day, host)) return; } catch (e) { /* the ordinary replica below */ }
+    }
     cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     ctx = cv.getContext('2d');
@@ -424,5 +427,257 @@
     host.done(true, '');
   }
 
-  window.Replica = { build, items, article };
+
+  // ================================================================ the print edition (papers that list today's paper page by page)
+  // The Hindu publishes, free on its website, the list of every story in today's printed paper with the page it was
+  // printed on ("Today's Paper"). The replica follows it: the same stories, on the same pages, in the same order.
+
+  const DESK = { TH_National: 'National', TH_Regional: 'Regional', TH_Edit: 'Editorial', TH_Business: 'Business', TH_Foreign: 'World', Sports: 'Sport' };
+  const deskName = (d) => DESK[d] || String(d || 'News').replace(/^TH_/, '');
+
+  /** The list hidden in the Today's Paper page: { desk: [{href, articleheadline, articlephoto, pageno, teaser_text}] } */
+  function groupedArticles(t) {
+    const k = t.indexOf('grouped_articles = {"');
+    if (k < 0) return null;
+    const i = t.indexOf('{', k);
+    let d = 0, inS = false, esc = false;
+    for (let j = i; j < t.length; j++) {
+      const c = t[j];
+      if (inS) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inS = false; continue; }
+      if (c === '"') inS = true;
+      else if (c === '{') d++;
+      else if (c === '}') { d--; if (d === 0) { try { return JSON.parse(t.slice(i, j + 1)); } catch (e) { return null; } } }
+    }
+    return null;
+  }
+
+  async function buildPrint(paper, day, host) {
+    const say = (t, p) => { try { host.progress(t, Math.round(p)); } catch (e) { /* ignore */ } };
+    const tp = paper.todays;
+    const base = tp.base || ('https://www.' + paper.domain.replace(/^www\./, ''));
+    say('Opening today\u2019s printed ' + paper.short + '\u2026', 3);
+    const listPage = await host.get(base + '/todays-paper/' + day + '/' + tp.edition + '/');
+    const g = listPage ? groupedArticles(listPage) : null;
+    if (!g) return false;                                   // not available: the ordinary replica is made instead
+    const stories = [];
+    const seen = new Set();
+    for (const [desk, list] of Object.entries(g)) {
+      for (const a of list || []) {
+        if (!a || !a.href || seen.has(a.href)) continue;
+        seen.add(a.href);
+        stories.push({ desk, page: parseInt(a.pageno, 10) || 99, title: clean(a.articleheadline), teaser: clean(a.teaser_text), photo: a.articlephoto || '',
+          link: a.href.startsWith('http') ? a.href : base + a.href, order: stories.length });
+      }
+    }
+    if (!stories.length) return false;
+    stories.sort((x, y) => x.page - y.page || x.order - y.order);
+
+    // every article's text and photo
+    let done = 0;
+    await pool(stories, 8, async (st) => {
+      const page = await host.get(st.link);
+      const a = page ? article(page, st.link) : { paras: [], img: '', caption: '' };
+      st.paras = a.paras.length ? a.paras : (st.teaser ? [st.teaser] : []);
+      st.caption = a.caption;
+      const src = st.photo || a.img;
+      st.pic = src ? await loadImg(await host.image(src)) : null;
+      done++;
+      say('Reading the articles ' + done + ' of ' + stories.length + '\u2026', 8 + 72 * done / stories.length);
+    });
+
+    cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    ctx = cv.getContext('2d');
+    const color = paper.color || '#1E3A8A';
+    const out = [];       // {num (real page), label, url}
+    const pages = [...new Set(stories.map((s) => s.page))].sort((a, b) => a - b);
+
+    // ------------------------------------------------ the front page, laid out the way this paper lays it out
+    const p1 = stories.filter((s) => s.page === 1);
+    const inner = stories.filter((s) => s.page !== 1);
+    const front = new Page(1, 'Front Page');        // a clean page first; everything is drawn on it
+    // masthead: date and edition on the left, the name across the middle, number of pages on the right
+    const mast = paper.mast || paper.name.toUpperCase();
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    let ms = 230 * K;
+    ctx.font = font(ms, true);
+    while (ctx.measureText(mast).width > W - 2 * M - 760 * K && ms > 80) { ms -= 6; ctx.font = font(ms, true); }
+    const mastY = M + 40 * K + ms * 0.82;
+    ctx.fillText(mast, W / 2, mastY);
+    const mastW = ctx.measureText(mast).width;        // measured with the masthead's own type
+    ctx.textAlign = 'right';
+    const leftX = W / 2 - mastW / 2 - 40 * K;
+    ctx.font = font(26 * K, true, SERIF);
+    const dd = new Date(day + 'T12:00:00');
+    ctx.fillText(dd.toLocaleDateString('en-GB', { weekday: 'long' }).toUpperCase(), leftX, M + 70 * K);
+    ctx.font = font(26 * K, false, SERIF);
+    ctx.fillText(dd.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), leftX, M + 104 * K);
+    ctx.font = font(24 * K, true, SERIF);
+    ctx.fillText((tp.editionName || 'EDITION').toUpperCase(), leftX, M + 160 * K);
+    ctx.font = font(24 * K, false, SERIF);
+    ctx.fillText(pages[pages.length - 1] + ' Pages', leftX, M + 194 * K);
+    ctx.textAlign = 'left';
+    ctx.font = font(22 * K, false, SERIF);
+    ctx.fillStyle = SUB;
+    ctx.fillText('Replica of the print edition', W - leftX, M + 70 * K);
+    ctx.fillText('made from ' + paper.domain, W - leftX, M + 104 * K);
+    let y = Math.max(mastY, M + 194 * K) + 40 * K;
+    rule(M, y, W - 2 * M, 1);
+    y += 24 * K;
+
+    // the skybox: a row of boxes pointing to stories inside, each with its photo
+    const sky = [];
+    const used = new Set(p1);
+    for (const s of inner) { if (sky.length >= 5) break; if (s.pic && !sky.some((x) => x.page === s.page && x.desk === s.desk)) { sky.push(s); used.add(s); } }
+    if (sky.length >= 3) {
+      const n = sky.length, gap = 26 * K, bw = (W - 2 * M - gap * (n - 1)) / n, bh = 440 * K;
+      sky.forEach((s, i) => {
+        const x = M + i * (bw + gap);
+        ctx.fillStyle = i === Math.floor(n / 2) ? '#B91C1C' : '#FCEFDC';
+        ctx.fillRect(x, y, bw, bh);
+        const ph = Math.round(bh * 0.47);
+        picture(s.pic, x, y, bw, ph);
+        const light = i === Math.floor(n / 2);
+        ctx.font = font(19 * K, true, SANS);
+        ctx.fillStyle = light ? '#FFFFFF' : '#B91C1C';
+        ctx.fillText(deskName(s.desk).toUpperCase(), x + 18 * K, y + ph + 36 * K);
+        ctx.font = font(36 * K, false, SERIF);
+        ctx.fillStyle = light ? '#FFFFFF' : INK;
+        const hl = lines(s.title, bw - 36 * K).slice(0, 3);
+        hl.forEach((l, k) => ctx.fillText(l.t, x + 18 * K, y + ph + 82 * K + k * 40 * K));
+        ctx.font = font(19 * K, true, SANS);
+        ctx.fillText('NEWS \u00BB PAGE ' + s.page, x + 18 * K, y + bh - 20 * K);
+      });
+      y += bh + 30 * K;
+      rule(M, y, W - 2 * M, 1);
+      y += 30 * K;
+    }
+
+    // left: INSIDE, stories on other pages; right: today's front-page stories
+    front.cols = front.cols.map(() => y);
+    ctx.font = font(44 * K, true, SERIF);
+    ctx.fillStyle = '#B91C1C';
+    ctx.fillText('INSIDE', M, y + 44 * K);
+    let iy = y + 76 * K;
+    const insideW = COLW;
+    for (const s of inner) {
+      if (used.has(s) || !s.pic) continue;
+      const ph = Math.round(insideW * 0.7);
+      ctx.font = font(36 * K, true, SERIF);
+      const hl = lines(s.title, insideW).slice(0, 4);
+      ctx.font = font(21 * K, false, SANS);
+      const tl = lines(s.teaser || '', insideW).slice(0, 7);
+      const need = ph + 20 * K + hl.length * 40 * K + 20 * K + tl.length * 28 * K + 70 * K;
+      if (iy + need > front.bottom()) break;
+      picture(s.pic, M, iy, insideW, ph);
+      iy += ph + 20 * K;
+      ctx.font = font(36 * K, true, SERIF);
+      ctx.fillStyle = INK;
+      for (const l of hl) { iy += 40 * K; ctx.fillText(l.t, M, iy); }
+      iy += 16 * K;
+      ctx.font = font(21 * K, false, SANS);
+      for (const l of tl) { iy += 28 * K; ctx.fillText(l.t, M, iy); }
+      ctx.font = font(21 * K, true, SANS);
+      ctx.fillStyle = '#B91C1C';
+      iy += 30 * K;
+      ctx.fillText('\u00BB PAGE ' + s.page, M, iy);
+      iy += 30 * K;
+      ctx.fillStyle = '#B9B2A6';
+      ctx.fillRect(M, iy, insideW, Math.max(1, 1.5 * K));
+      iy += 26 * K;
+      used.add(s);
+    }
+    ctx.fillStyle = '#B9B2A6';
+    ctx.fillRect(M + COLW + GUT / 2, y, Math.max(1, 1.5 * K), front.bottom() - y);
+    front.cols[0] = front.bottom() + 1;            // the INSIDE column is full
+    if (p1.length) {
+      const lead = p1[0];
+      // the lead: a very large headline across the three columns, its teaser as the deck, then the text
+      const lx = front.colX(1), lw = front.spanW(3);
+      let ly = y;
+      let hs = 110 * K;
+      ctx.font = font(hs, true, SERIF);
+      while (lines(lead.title, lw).length > 2 && hs > 60 * K) { hs -= 4 * K; ctx.font = font(hs, true, SERIF); }
+      ctx.fillStyle = INK;
+      for (const l of lines(lead.title, lw).slice(0, 2)) { ly += hs * 1.02; ctx.fillText(l.t, lx, ly); }
+      ly += 26 * K;
+      if (lead.teaser) {
+        ctx.font = font(34 * K, false, SERIF);
+        ctx.fillStyle = '#B91C1C';
+        ctx.fillRect(lx, ly, 6 * K, 80 * K);
+        ctx.fillStyle = INK;
+        lines(lead.teaser, lw - 30 * K).slice(0, 2).forEach((l, k) => ctx.fillText(l.t, lx + 22 * K, ly + 34 * K + k * 40 * K));
+        ly += 110 * K;
+      }
+      front.cols[1] = front.cols[2] = front.cols[3] = ly;
+      setStory(front, lead, 3, { noHead: true, photo: false, maxLines: 18, jump: 'Continued on page ' + (pages.find((p) => p > 1) || 2) + '  \u25B6', color });
+      for (const s of p1.slice(1)) {
+        const o = { photo: !!s.pic, maxLines: 14, jump: '', color, kicker: '' };
+        if (setStory(front, s, s.pic ? 2 : 1, o) !== null) continue;
+        o.photo = false;
+        if (setStory(front, s, 1, o) === null) break;
+      }
+    }
+    folio(front, paper);
+    out.push({ num: 1, label: 'Front Page', url: cv.toDataURL('image/jpeg', 0.9) });
+    say('Setting the pages \u2022 front page', 84);
+
+    // ------------------------------------------------ every other page, with the stories printed on it
+    for (const pn of pages) {
+      if (pn === 1) continue;
+      const list = stories.filter((s) => s.page === pn);
+      const desks = {};
+      for (const s of list) desks[s.desk] = (desks[s.desk] || 0) + 1;
+      const label = deskName(Object.keys(desks).sort((a, b) => desks[b] - desks[a])[0]);
+      let part = 0;
+      let pg = new Page(pn, label);
+      runningHead(pg, paper, day);
+      let first = true;
+      for (const st of list) {
+        let rest = st.paras.join('\n');
+        let title = st.title;
+        let span = first ? 3 : 2;
+        let tries = 0;
+        while (rest && tries < 8) {
+          tries++;
+          const r = setStory(pg, st, span, { title, text: rest, photo: title === st.title, kicker: title === st.title ? '' : 'Continued', color, jump: 'Continued  \u25B6' });
+          if (r === null) {
+            if (span > 1 && pg.slot(1) && pg.bottom() - pg.slot(1).y > LEAD * 10) { span = 1; continue; }
+            folioPrint(pg, paper, pn, part);
+            out.push({ num: pn, label: part === 0 ? label : '', url: cv.toDataURL('image/jpeg', 0.9) });
+            part++;
+            pg = new Page(pn, label);
+            runningHead(pg, paper, day);
+            span = 2;
+            continue;
+          }
+          if (r) title = st.title + ' (continued)';
+          rest = r;
+        }
+        first = false;
+      }
+      folioPrint(pg, paper, pn, part);
+      out.push({ num: pn, label: part === 0 ? label : '', url: cv.toDataURL('image/jpeg', 0.9) });
+      say('Setting the pages \u2022 page ' + pn, 84 + 14 * pages.indexOf(pn) / pages.length);
+    }
+    // hand the pages over, in order (the tablet numbers them 1, 2, 3 ...; the printed number is on each page)
+    let k = 0;
+    for (const p of out) { k++; await host.page(k, p.label, p.url); }
+    say('The paper is ready', 100);
+    host.done(true, '');
+    return true;
+  }
+
+  /** The page number at the foot, as printed (a page that needed more room continues as "5 (contd.)"). */
+  function folioPrint(pg, paper, num, part) {
+    rule(M, H - M - 20 * K, W - 2 * M, 1);
+    ctx.fillStyle = SUB;
+    ctx.font = font(22 * K, false, SANS);
+    ctx.textAlign = 'center';
+    ctx.fillText('PAGE ' + num + (part ? ' (contd.)' : '') + '   \u2022   ' + paper.name + '   \u2022   replica of the print edition', W / 2, H - M + 10 * K);
+    ctx.textAlign = 'left';
+  }
+
+  window.Replica = { build, items, article, groupedArticles };
 })();
