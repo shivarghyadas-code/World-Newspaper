@@ -3,13 +3,18 @@
  * World Newspaper for Windows: The Telegraph exactly as it was printed (its own e-paper), and every other newspaper as
  * a replica (its website read in a hidden window and set as printed pages), with pages that turn like paper.
  */
-const { app, BrowserWindow, ipcMain, nativeTheme, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, dialog, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Epaper, EDITIONS, edition, replicaEdition, today } = require('./core/epaper');
 const PAPERS = require('./core/papers.json');
 const TELEGRAPH = 'telegraph_in';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// A network fault deep inside a download (a website closing the connection half-way) must never stop the app or show
+// an error box: the download it belonged to simply counts as failed.
+process.on('uncaughtException', (e) => { try { console.error('ignored:', e && e.stack || e); } catch (x) { /* ignore */ } });
+process.on('unhandledRejection', (e) => { try { console.error('ignored:', e && e.stack || e); } catch (x) { /* ignore */ } });
 
 if (!app.requestSingleInstanceLock()) app.quit();
 let win, ep, settingsFile, settings = { paper: TELEGRAPH, edition: 'calcutta', theme: 'system', keep_days: 14, read: {} };
@@ -45,24 +50,35 @@ function editionOf(paperId) {
   return replicaEdition(paperId, paperOf(paperId).name);
 }
 
-async function fetchText(url) {
+// Replica downloads go through Chromium's own network stack (net.fetch), the same one the browser uses: it copes
+// with hundreds of downloads in a row, and a body that is not wanted is always cancelled, never left half-read.
+const drop = (r) => { try { if (r && r.body) r.body.cancel().catch(() => {}); } catch (e) { /* ignore */ } };
+async function download(url, accept) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 30000);
   try {
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
-    try { const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: ctl.signal }); return r.ok ? await r.text() : ''; } finally { clearTimeout(t); }
-  } catch (e) { return ''; }
+    const r = await net.fetch(url, { headers: { 'User-Agent': UA, Accept: accept }, signal: ctl.signal });
+    return r;
+  } finally { clearTimeout(t); }
+}
+async function fetchText(url) {
+  let r;
+  try {
+    r = await download(url, 'text/html,application/xhtml+xml,application/xml,application/rss+xml,text/xml;q=0.9,*/*;q=0.8');
+    if (!r.ok) { drop(r); return ''; }
+    return await r.text();
+  } catch (e) { drop(r); return ''; }
 }
 async function fetchImage(url) {
+  let r;
   try {
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
-    try {
-      const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8' }, signal: ctl.signal });
-      if (!r.ok) return '';
-      const type = (r.headers.get('content-type') || '').split(';')[0].trim();
-      if (!/^image\//.test(type) || /svg/.test(type)) return '';
-      const buf = Buffer.from(await r.arrayBuffer());
-      return buf.length > 12 << 20 ? '' : 'data:' + type + ';base64,' + buf.toString('base64');
-    } finally { clearTimeout(t); }
-  } catch (e) { return ''; }
+    r = await download(url, 'image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8');
+    if (!r.ok) { drop(r); return ''; }
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim();
+    if (!/^image\//.test(type) || /svg/.test(type)) { drop(r); return ''; }
+    const buf = Buffer.from(await r.arrayBuffer());
+    return buf.length > 12 << 20 ? '' : 'data:' + type + ';base64,' + buf.toString('base64');
+  } catch (e) { drop(r); return ''; }
 }
 
 // ---------------------------------------------------------------- making a replica in a hidden window

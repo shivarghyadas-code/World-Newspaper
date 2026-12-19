@@ -33,6 +33,7 @@ async function get(url, binary) {
       const timer = setTimeout(() => ctl.abort(), 30000);
       try {
         const r = await fetch(url, { headers: { 'User-Agent': UA, Referer: SITE + '/' }, signal: ctl.signal });
+        if (!r.ok) { try { r.body && r.body.cancel().catch(() => {}); } catch (x) { /* ignore */ } }   // never left half-read
         if (r.status === 404) { const e = new Error('not found'); e.final = true; throw e; }
         if (!r.ok) throw new Error('the e-paper answered ' + r.status);
         return binary ? Buffer.from(await r.arrayBuffer()) : await r.text();
