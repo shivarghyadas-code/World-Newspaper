@@ -154,7 +154,7 @@ final class Replica {
         BitmapFactory.decodeByteArray(data, 0, data.length, o);
         if (o.outWidth <= 0) return "";
         int sample = 1;
-        while (o.outWidth / (sample * 2) >= 1400) sample *= 2;
+        while (o.outWidth / sample > 1800) sample *= 2;          // at most 1800 wide: a whole paper of photos fits in memory
         o = new BitmapFactory.Options();
         o.inSampleSize = sample;
         Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);

@@ -55,6 +55,8 @@
     let img = meta('og:image') || meta('twitter:image');
     if (img) { try { img = new URL(img, base).href; } catch (e) { img = ''; } }
     const caption = clean(meta('og:image:alt'));
+    const h1 = d.querySelector('h1');
+    const title = clean((h1 && h1.textContent) || meta('og:title')).slice(0, 220);
     // A) the paper's own copy of the text (JSON-LD articleBody)
     let ld = '';
     for (const s of d.querySelectorAll('script[type="application/ld+json"]')) {
@@ -77,7 +79,7 @@
     let total = 0;
     const out = [];
     for (const p of paras) { if (total > 9000) break; out.push(p); total += p.length; }
-    return { paras: out, img, caption };
+    return { paras: out, img, caption, title };
   }
 
   async function pool(list, n, fn) {
@@ -131,7 +133,24 @@
     ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
   }
   function loadImg(src) {
-    return new Promise((res) => { if (!src) return res(null); const i = new Image(); i.onload = () => res(i.width > 80 ? i : null); i.onerror = () => res(null); i.src = src; });
+    return new Promise((res) => {
+      if (!src) return res(null);
+      const i = new Image();
+      i.onerror = () => res(null);
+      i.onload = () => {
+        if (i.width <= 80) return res(null);
+        if (i.width <= 1600) return res(i);
+        // a big photo: kept at 1600 wide (still sharp on the page) so a whole paper of photos fits in memory
+        const c = document.createElement('canvas');
+        c.width = 1600; c.height = Math.round(i.height * 1600 / i.width);
+        c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+        const j = new Image();
+        j.onload = () => { c.width = c.height = 0; res(j); };
+        j.onerror = () => res(i);
+        j.src = c.toDataURL('image/jpeg', 0.86);
+      };
+      i.src = src;
+    });
   }
 
   // ---------------------------------------------------------------- one page: four columns, stories placed top to bottom
@@ -259,10 +278,102 @@
     return rest;
   }
 
+  // ---------------------------------------------------------------- everything the paper published today
+  // Newspaper websites publish a "news sitemap": the list of every story of the last two days with its headline, time
+  // and photo, made for search engines. Its address is in the site's robots.txt. With it the replica gets the whole
+  // day's paper, not only the few stories of a feed.
+  const SKIP = /\/(videos?|video-?gallery|podcasts?|photos?|photo-?gallery|photogallery|galler(?:y|ies)|pictures?|shorts|web-?stories|visual-?stories|webstories|live|liveblog|live-?updates|quiz|quizzes|slideshows?|tags?|topics?|authors?|horoscopes?|crossword|games|puzzles|sponsored|brand-?studio|partner-?content|hindi|tamil|telugu|bangla|marathi|urdu)(\/|$)/i;
+  const DROP = /^(article|articles|articleshow|story|stories|news|en|english|amp|a|s|p|index|content|www)$/i;
+  function sectionOf(link) {
+    let segs;
+    try { segs = new URL(link).pathname.split('/').filter(Boolean); } catch (e) { return 'News'; }
+    segs.pop();                                                   // the story's own name
+    segs = segs.filter((x) => !DROP.test(x) && !/^\d+$/.test(x) && !/\d{5,}/.test(x) && x.length < 28 && !/\.\w{2,4}$/.test(x));
+    if (!segs.length) return 'News';
+    let x = segs[0];
+    if (/^(cities|city|local|metro|regional|states?)$/i.test(x) && segs[1]) x = segs[1];
+    return nameOf(x);
+  }
+  function nameOf(x) {
+    const k = String(x).toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+    if (/^(world|international|foreign|global|world news|asia|abroad)$/.test(k)) return 'World';
+    if (/^(india|national|nation|india news|national news)$/.test(k)) return 'National';
+    if (/^(sport|sports|cricket|football)$/.test(k)) return 'Sport';
+    if (/^(business|economy|markets?|money|finance|companies|industry)$/.test(k)) return 'Business';
+    if (/^(opinion|editorial|editorials|comment|commentary|columns?|op ed|oped|views|analysis)$/.test(k)) return 'Opinion';
+    if (/^(sci tech|scitech|science|technology|tech|science and technology|environment|health)$/.test(k)) return 'Science & Tech';
+    if (/^(entertainment|movies|cinema|film|life and style|lifestyle|life|culture|arts?|books|travel|food)$/.test(k)) return 'Life & Arts';
+    if (/^(education|careers?|jobs)$/.test(k)) return 'Education';
+    if (/^[a-z]{2,3}$/.test(k)) return k.toUpperCase();              // uae, us, uk ...
+    return k.replace(/\b\w/g, (c) => c.toUpperCase()) || 'News';
+  }
+  const ORDER = ['Top stories', 'Front page', 'National', 'World', 'Business', 'Opinion', 'Science & Tech', 'Education', 'Sport', 'Life & Arts'];
+  const keyOf = (u) => String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/amp\/?$/, '').replace(/\/$/, '').toLowerCase();
+
+  async function todaysList(paper, since, host) {
+    const roots = /^www\./.test(paper.domain) ? ['https://' + paper.domain] : ['https://www.' + paper.domain, 'https://' + paper.domain];
+    let base = roots[0], robots = '';
+    for (const r of roots) { robots = await host.get(r + '/robots.txt'); if (robots && /user-agent|sitemap/i.test(robots)) { base = r; break; } robots = ''; }
+    const listed = [];
+    (robots || '').split(/\r?\n/).forEach((l) => { const m = l.match(/^\s*sitemap:\s*(\S+)/i); if (m) { try { listed.push(new URL(m[1], base).href); } catch (e) { /* ignore */ } } });
+    const isNews = (u) => /news|google|today|latest|daily/i.test(u);
+    const queue = listed.filter(isNews);
+    if (!queue.length) {
+      for (const p of ['/news-sitemap.xml', '/sitemap-news.xml', '/sitemap_news.xml', '/googlenews.xml', '/sitemap/news.xml', '/sitemaps/news.xml']) queue.push(base + p);
+      queue.push(...listed.slice(0, 2));                              // an index that may lead to the news list
+    }
+    const now = new Date(), p2 = (n) => String(n).padStart(2, '0');
+    const y = now.getFullYear(), mo = p2(now.getMonth() + 1), da = p2(now.getDate());
+    const ymd = [y + '-' + mo + '-' + da, y + '/' + mo + '/' + da, '' + y + mo + da];
+    const seen = new Set(), found = [];
+    let tries = 0;
+    while (queue.length && tries < 10 && found.length < 600) {
+      const u = queue.shift();
+      if (seen.has(u)) continue;
+      seen.add(u); tries++;
+      const t = await host.get(u);
+      if (!t || !/<(urlset|sitemapindex)/i.test(t)) continue;
+      const d = xml(t);
+      const kids = [...d.getElementsByTagName('sitemap')].map((n) => { const l = n.getElementsByTagName('loc')[0]; return l ? clean(l.textContent) : ''; }).filter(Boolean);
+      if (kids.length) {
+        const pick = kids.filter(isNews).slice(0, 4);
+        const dated = kids.filter((k) => ymd.some((x) => k.includes(x))).slice(0, 3);
+        queue.unshift(...(pick.length ? pick : dated));
+        continue;
+      }
+      for (const n of d.getElementsByTagName('url')) {
+        const g = (tag) => { const e = n.getElementsByTagName(tag)[0]; return e ? clean(e.textContent) : ''; };
+        const link = g('loc');
+        if (!link || SKIP.test(link)) continue;
+        const time = Date.parse(g('news:publication_date') || g('lastmod')) || 0;
+        const title = g('news:title');
+        if (!title && !time) continue;                                  // a plain page of the website, not a story
+        if (time && time < since) continue;
+        found.push({ title: strip(title), link, desc: '', img: g('image:loc'), time, full: '', section: sectionOf(link) });
+      }
+    }
+    return found;
+  }
+
+  /** Up to `max` stories, taken in turn from every section (newest first in each), so every part of the paper is in. */
+  function balanced(sections, max) {
+    const out = sections.map((sc) => ({ name: sc.name, stories: [] }));
+    let left = max, more = true;
+    for (let i = 0; more && left > 0; i++) {
+      more = false;
+      sections.forEach((sc, k) => { if (left > 0 && sc.stories[i]) { out[k].stories.push(sc.stories[i]); left--; more = true; } });
+    }
+    return out.filter((sc) => sc.stories.length);
+  }
+
   // ---------------------------------------------------------------- the whole paper
   async function build(paper, day, host) {
     if (paper.todays) {
-      try { if (await buildPrint(paper, day, host)) return; } catch (e) { /* the ordinary replica below */ }
+      let gave = false;
+      const h = Object.assign({}, host, { page: (...x) => { gave = true; return host.page(...x); } });
+      try { if (await buildPrint(paper, day, h)) return; } catch (e) {
+        if (gave) { host.done(false, 'Could not finish ' + paper.name + ' just now. Please try again.'); return; }
+      }
     }
     cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
@@ -270,36 +381,60 @@
     const say = (t, p) => { try { host.progress(t, Math.round(p)); } catch (e) { /* ignore */ } };
     const since = Date.now() - 36 * 3600 * 1000;
 
-    // 1. every section of the paper
-    const sections = [];
+    // 1. everything the paper published today: its section feeds and its own list of the day's stories
+    const MAX = 150;                                                   // about as many stories as a full printed paper
+    const byName = new Map();
     const seen = new Set();
-    // every section's feed at the same time (much faster than one after another)
+    const add = (name, st) => {
+      const k = keyOf(st.link), tk = (st.title || '').toLowerCase();
+      if (seen.has(k) || (tk && seen.has(tk))) return;
+      seen.add(k); if (tk) seen.add(tk);
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(st);
+    };
     say('Opening ' + paper.short + '\u2026', 3);
     let opened = 0;
-    const feeds = await Promise.all(paper.sections.map(async ([name, url]) => {
-      const t = await host.get(url);
-      opened++;
-      say('Opening ' + paper.short + ' \u2022 ' + opened + ' of ' + paper.sections.length + ' sections', 3 + 15 * opened / Math.max(1, paper.sections.length));
-      return { name, list: t ? items(t) : [] };
-    }));
+    const [feeds, list] = await Promise.all([
+      Promise.all(paper.sections.map(async ([name, url]) => {
+        const t = await host.get(url);
+        opened++;
+        say('Opening ' + paper.short + ' \u2022 ' + opened + ' of ' + paper.sections.length + ' sections', 3 + 12 * opened / Math.max(1, paper.sections.length));
+        return { name, list: t ? items(t) : [] };
+      })),
+      todaysList(paper, Date.now() - 30 * 3600 * 1000, host).catch(() => []),
+    ]);
+    const fromFeed = new Map();                                       // the same story already came from a feed
     for (const f of feeds) {
-      const fresh = f.list.filter((x) => !x.time || x.time >= since).filter((x) => { const k = x.title.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
-      if (fresh.length) sections.push({ name: f.name, stories: fresh.slice(0, 5) });
+      const name = /^(top|front|latest|home)/i.test(f.name) ? f.name : nameOf(f.name);
+      for (const x of f.list.filter((x) => !x.time || x.time >= since).slice(0, 40)) { add(name, x); fromFeed.set(keyOf(x.link), x); }
     }
-    if (!sections.length) {
-      // a paper without feeds of its own: everything it published today
+    list.sort((a, b) => b.time - a.time);
+    for (const x of list) {
+      const f = fromFeed.get(keyOf(x.link));
+      if (f) { if (!f.img) f.img = x.img; continue; }
+      add(x.section, x);
+    }
+    if (!byName.size) {
+      // nothing of its own could be read: everything it published today, as found by Google News
       say('Opening ' + paper.short + '\u2026', 15);
       const q = 'https://news.google.com/rss/search?q=' + encodeURIComponent('site:' + paper.domain + ' when:1d') + '&hl=en-IN&gl=IN&ceid=IN:en';
       const t = await host.get(q);
-      const list = t ? items(t).map((x) => ({ ...x, title: x.title.replace(/\s+-\s+[^-]{2,60}$/, '') })) : [];
-      if (list.length) sections.push({ name: 'News', stories: list.slice(0, 24) });
+      const gl = t ? items(t).map((x) => ({ ...x, title: x.title.replace(/\s+-\s+[^-]{2,60}$/, '') })) : [];
+      gl.slice(0, 100).forEach((x) => add('News', x));
     }
+    // sections in the order of a printed paper; very small ones go together at the end
+    let secs = [...byName.entries()].map(([name, stories]) => ({ name, stories }));
+    const small = secs.filter((x) => x.stories.length < 3 && secs.length > 4);
+    secs = secs.filter((x) => !small.includes(x));
+    if (small.length) secs.push({ name: 'More news', stories: small.flatMap((x) => x.stories) });
+    const rank = (n) => { const i = ORDER.findIndex((o) => o.toLowerCase() === n.toLowerCase()); return i < 0 ? (n === 'More news' ? 99 : 5) : i * 2; };   // the paper's own city or country right after National
+    secs.sort((a, b) => rank(a.name) - rank(b.name) || b.stories.length - a.stories.length);
+    const sections = balanced(secs, MAX);
     const all = sections.flatMap((s) => s.stories);
     if (!all.length) { host.done(false, 'Could not open ' + paper.name + ' just now. Check the internet and try again.'); return; }
 
     // 2. every article, with its photo
     let done = 0;
-    if (all.length > 36) all.length = 36;
     await pool(all, 8, async (st) => {
       const real = st.link;
       // a feed that carries the whole article: no need to open its page
@@ -309,6 +444,7 @@
         a = page ? article(page, real) : { paras: [], img: '', caption: '' };
       }
       st.paras = a.paras.length ? a.paras : (st.desc ? [st.desc] : []);
+      if (!st.title) st.title = a.title || '';
       st.free = a.paras.join(' ').length >= 500;
       st.caption = a.caption;
       const src = a.img || st.img;
@@ -316,13 +452,12 @@
       done++;
       say('Reading the articles ' + done + ' of ' + all.length + '\u2026', 20 + 60 * done / all.length);
     });
-    sections.forEach((s) => { s.stories = s.stories.filter((st) => st.paras && st.paras.length); });
+    sections.forEach((s) => { s.stories = s.stories.filter((st) => st.title && st.paras && st.paras.length); });
     const live = sections.filter((s) => s.stories.length);
     if (!live.length) { host.done(false, 'Could not read the articles of ' + paper.name + '.'); return; }
 
     // 3. which page each section starts on (front page = page 1), worked out by setting the inner pages first
     const color = paper.color || '#1E3A8A';
-    const pages = [];        // [{num, section, url}]
     const startOf = {};
     // the front page: lead story + the first story of the other sections, as teasers
     const lead = live[0].stories[0];
@@ -330,7 +465,6 @@
 
     // inner pages
     let num = 1;
-    const inner = [];
     for (const sec of live) {
       num++;
       let pg = new Page(num, sec.name);
@@ -349,7 +483,7 @@
           if (r === null) {
             if (span > 1 && pg.slot(1) && pg.bottom() - pg.slot(1).y > LEAD * 10) { span = 1; continue; }
             folio(pg, paper);
-            inner.push({ num: pg.num, section: pg === null ? '' : pg.section, url: cv.toDataURL('image/jpeg', 0.9) });
+            await host.page(pg.num, startOf[pg.section] === pg.num ? pg.section : '', cv.toDataURL('image/jpeg', 0.9));
             num++;
             pg = new Page(num, sec.name);
             runningHead(pg, paper, day);
@@ -362,7 +496,7 @@
         first = false;
       }
       folio(pg, paper);
-      inner.push({ num: pg.num, section: pg.section, url: cv.toDataURL('image/jpeg', 0.9) });
+      await host.page(pg.num, startOf[pg.section] === pg.num ? pg.section : '', cv.toDataURL('image/jpeg', 0.9));
       say('Setting the pages \u2022 ' + sec.name, 82 + 14 * live.indexOf(sec) / live.length);
     }
 
@@ -418,11 +552,7 @@
       }
     }
     folio(front, paper);
-    pages.push({ num: 1, section: 'Front Page', url: cv.toDataURL('image/jpeg', 0.9) });
-    pages.push(...inner);
-
-    // 4. hand the pages over
-    for (const p of pages) await host.page(p.num, p.section === 'Front Page' || startOf[p.section] === p.num ? p.section : '', p.url);
+    await host.page(1, 'Front Page', cv.toDataURL('image/jpeg', 0.9));
     say('The paper is ready', 100);
     host.done(true, '');
   }
@@ -489,7 +619,8 @@
     cv.width = W; cv.height = H;
     ctx = cv.getContext('2d');
     const color = paper.color || '#1E3A8A';
-    const out = [];       // {num (real page), label, url}
+    let k = 0;            // pages are handed over as soon as they are drawn: 1, 2, 3 ... (the printed number is on each page)
+    const give = (label) => host.page(++k, label, cv.toDataURL('image/jpeg', 0.9));
     const pages = [...new Set(stories.map((s) => s.page))].sort((a, b) => a - b);
 
     // ------------------------------------------------ the front page, laid out the way this paper lays it out
@@ -620,7 +751,7 @@
       }
     }
     folio(front, paper);
-    out.push({ num: 1, label: 'Front Page', url: cv.toDataURL('image/jpeg', 0.9) });
+    await give('Front Page');
     say('Setting the pages \u2022 front page', 84);
 
     // ------------------------------------------------ every other page, with the stories printed on it
@@ -645,7 +776,7 @@
           if (r === null) {
             if (span > 1 && pg.slot(1) && pg.bottom() - pg.slot(1).y > LEAD * 10) { span = 1; continue; }
             folioPrint(pg, paper, pn, part);
-            out.push({ num: pn, label: part === 0 ? label : '', url: cv.toDataURL('image/jpeg', 0.9) });
+            await give(part === 0 ? label : '');
             part++;
             pg = new Page(pn, label);
             runningHead(pg, paper, day);
@@ -658,12 +789,9 @@
         first = false;
       }
       folioPrint(pg, paper, pn, part);
-      out.push({ num: pn, label: part === 0 ? label : '', url: cv.toDataURL('image/jpeg', 0.9) });
+      await give(part === 0 ? label : '');
       say('Setting the pages \u2022 page ' + pn, 84 + 14 * pages.indexOf(pn) / pages.length);
     }
-    // hand the pages over, in order (the tablet numbers them 1, 2, 3 ...; the printed number is on each page)
-    let k = 0;
-    for (const p of out) { k++; await host.page(k, p.label, p.url); }
     say('The paper is ready', 100);
     host.done(true, '');
     return true;
