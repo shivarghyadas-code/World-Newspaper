@@ -1,0 +1,68 @@
+name: Build Windows app
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: |
+          set -o pipefail
+          npm install --no-audit --no-fund 2>&1 | tee -a "$GITHUB_WORKSPACE/win-build.log"
+
+      - name: Build the installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm version "1.0.${{ github.run_number }}" --no-git-tag-version --allow-same-version
+          set -o pipefail
+          npx electron-builder --win nsis --x64 --publish never 2>&1 | tee -a "$GITHUB_WORKSPACE/win-build.log"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true      # a spare copy only; the real download is the link
+        with:
+          name: World-Newspaper-Setup
+          retention-days: 1
+          path: desktop/dist/World-Newspaper-Setup.exe
+
+      - name: Publish (fixed download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="World Newspaper for Windows PC, version 1.0.${{ github.run_number }}. Download World-Newspaper-Setup.exe and open it (if Windows says it protected your PC, click More info, then Run anyway)."
+          gh release view windows >/dev/null 2>&1 || gh release create windows --title "World Newspaper for Windows" --notes "$NOTES" --prerelease --latest=false
+          gh release upload windows "dist/World-Newspaper-Setup.exe" --clobber
+          gh release edit windows --title "World Newspaper for Windows" --notes "$NOTES"
+
+      - name: Save build log on failure
+        if: failure()
+        run: |
+          cd ..
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          tail -n 300 win-build.log > /tmp/failure.log 2>/dev/null || echo "no log" > /tmp/failure.log
+          git checkout --orphan build-log-windows
+          git rm -rq --cached .
+          cp /tmp/failure.log failure.log
+          git add failure.log
+          git commit -qm "Windows build failure (run ${{ github.run_number }})"
+          git push -f origin build-log-windows
