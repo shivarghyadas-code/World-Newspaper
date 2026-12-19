@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script src="replica.js"></script>
+<script>
+// The tablet app's side: the internet comes through the app (Native), answers come back by number.
+const waiting = {};
+let nextId = 1;
+window.__answer = (id, value) => { const f = waiting[id]; delete waiting[id]; if (f) f(value); };
+const ask = (kind, url) => new Promise((res) => { const id = nextId++; waiting[id] = res; Native.fetch(id, kind, url); });
+const host = {
+  get: (u) => ask('text', u),
+  image: (u) => ask('image', u),
+  page: async (n, s, d) => Native.page(n, s, d),
+  progress: (t, p) => Native.progress(t, p),
+  done: (ok, m) => Native.done(ok, m || ''),
+};
+window.start = (paperJson, day) => {
+  Replica.build(JSON.parse(paperJson), day, host).catch((e) => Native.done(false, 'The replica could not be made: ' + e.message));
+};
+</script>
+</body></html>

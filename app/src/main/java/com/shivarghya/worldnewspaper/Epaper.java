@@ -37,6 +37,14 @@ final class Epaper {
     static final class Edition {
         final String id, name, path;
         Edition(String id, String name, String path) { this.id = id; this.name = name; this.path = path; }
+
+        /** A replica edition (made from the paper's website by Replica), not a printed e-paper. */
+        boolean replica() { return path == null; }
+    }
+
+    /** The replica edition of a newspaper from the list (papers.json). */
+    static Edition replica(String paperId, String name) {
+        return new Edition("r_" + paperId, name, null);
     }
 
     static final Edition[] EDITIONS = {
@@ -79,6 +87,7 @@ final class Epaper {
 
     /** The newest day the e-paper has for this edition (the paper of the day comes out early in the morning). */
     static String latestDay(Edition e) throws IOException {
+        if (e.replica()) return today();
         String home = text(SITE + "/");
         Matcher m = Pattern.compile(Pattern.quote(e.path) + "/(\\d{4}-\\d\\d-\\d\\d)/page-1\\.html").matcher(home);
         String best = "";
@@ -104,6 +113,7 @@ final class Epaper {
             }
             if (!is.pages.isEmpty()) return is;
         }
+        if (e.replica()) throw new IOException(NOT_MADE);
         String html = text(SITE + "/" + e.path + "/" + day + "/page-1.html");
         String pre = Pattern.quote(e.path + "/" + day + "/page-");
         // each page's link is followed by its small picture: page-N.html ... thumbs/ID.png
@@ -139,6 +149,7 @@ final class Epaper {
     static File pageFile(Context ctx, Issue is, Page p) throws IOException {
         File f = new File(dayDir(ctx, is.edition, is.day), p.num + ".img");
         if (f.exists() && f.length() > 1000) return f;
+        if (is.edition.replica()) throw new IOException("This page of the replica is missing. Make the replica again.");
         byte[] data;
         try {
             data = bytes(IMG + is.day.replace("-", "") + "/webepaper/photos/" + p.id + ".png");
@@ -163,7 +174,10 @@ final class Epaper {
         return f.exists() && f.length() > 1000;
     }
 
-    private static File dayDir(Context ctx, Edition e, String day) {
+    /** The replica of this day has not been made yet. */
+    static final String NOT_MADE = "not made yet";
+
+    static File dayDir(Context ctx, Edition e, String day) {
         return new File(new File(new File(ctx.getFilesDir(), "paper"), e.id), day);
     }
 

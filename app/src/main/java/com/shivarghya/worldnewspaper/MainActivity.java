@@ -24,6 +24,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import android.content.Intent;
+import android.graphics.pdf.PdfDocument;
+import android.net.Uri;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
@@ -52,6 +59,11 @@ public class MainActivity extends Activity {
     private int TABLE, BAR, INK, SUB2;
 
     private Epaper.Edition edition;
+    /** Which newspaper: "telegraph_in" (its printed e-paper) or any other paper from papers.json (a replica). */
+    private String paperId = "telegraph_in";
+    private JSONArray catalog = new JSONArray();
+    private static final String TELEGRAPH = "telegraph_in";
+    private static final int SAVE_PDF = 7;
     private Epaper.Issue issue;
     private String wantDay;            // null = the newest paper
     private int openSeq;               // a newer "open" makes older loads stop
@@ -70,7 +82,10 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         Motion.init(this);
         pr = getSharedPreferences("paper", MODE_PRIVATE);
-        edition = Epaper.edition(pr.getString("edition", "calcutta"));
+        catalog = loadCatalog();
+        paperId = pr.getString("paper", TELEGRAPH);
+        if (paper(paperId) == null) paperId = TELEGRAPH;
+        edition = currentEdition();
         root = new FrameLayout(this);
         setContentView(root);
         build();
@@ -110,12 +125,15 @@ public class MainActivity extends Activity {
         bar.setPadding(dp(14), dp(6), dp(6), dp(6));
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        title = text("The Telegraph", 20, INK, true);
+        title = text(paperName(), 20, INK, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         sub = text("", 12.5f, SUB2, false);
         titles.addView(title);
         titles.addView(sub);
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(glyphButton("\uD83D\uDCF0", "Newspapers", v -> pickPaper()));
         bar.addView(glyphButton("\u2630", "Sections", v -> showSections()));
         bar.addView(imgButton(R.drawable.ic_btn_calendar, "Choose a date", v -> pickDate()));
         bar.addView(imgButton(R.drawable.ic_btn_settings, "Settings", v -> showSettings()));
@@ -174,6 +192,7 @@ public class MainActivity extends Activity {
     /** Opens the paper of a day (null = the newest one). The front page comes first; the rest arrive behind it. */
     private void open(String day) {
         int seq = ++openSeq;
+        Replica.cancel(root);
         wantDay = day;
         issue = null;
         bookBox.removeAllViews();
@@ -181,7 +200,8 @@ public class MainActivity extends Activity {
         pageLabel.setText("");
         sub.setText(edition.name + " edition");
         progress.setText("Bringing in the newspaper\u2026");
-        TextView wait = text("\uD83D\uDDDE\uFE0F\n\nBringing in The Telegraph\u2026", 16, 0xEEFFFFFF, false);
+        TextView wait = text("\uD83D\uDDDE\uFE0F\n\nBringing in " + paperName() + "\u2026", 16, 0xEEFFFFFF, false);
+        waitText = wait;
         wait.setGravity(Gravity.CENTER);
         bookBox.addView(wait, new FrameLayout.LayoutParams(-1, -1));
         download.shutdownNow();
@@ -194,8 +214,16 @@ public class MainActivity extends Activity {
                 if (d == null) d = Epaper.latestDay(edition);
                 is = Epaper.issue(this, edition, d);
             } catch (IOException e) {
+                if (edition.replica() && Epaper.NOT_MADE.equals(e.getMessage())) {
+                    String dd = d;
+                    if (dd != null && dd.equals(Epaper.today())) {
+                        h.post(() -> { if (seq == openSeq) makeReplica(dd, seq); });
+                        return;
+                    }
+                    err = "A replica is made on the day itself. " + pretty(dd) + " was not opened then, so there is no replica of it.";
+                }
                 // offline: the newest paper already on the tablet
-                if (day == null) {
+                if (day == null && err == null) {
                     String saved = newestSaved();
                     if (saved != null) {
                         try {
@@ -205,7 +233,7 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
-                if (is == null) err = e.getMessage();
+                if (is == null && err == null) err = e.getMessage();
             }
             Epaper.Issue got = is;
             String why = err;
@@ -213,6 +241,178 @@ public class MainActivity extends Activity {
                 if (seq != openSeq) return;
                 if (got == null) showError(why);
                 else showIssue(got, pr.getInt("read_" + edition.id + "_" + got.day, 0), seq);
+            });
+        }).start();
+    }
+
+    private TextView waitText;
+
+    /** The paper's website is read in a hidden browser and set as printed pages (see Replica and replica.js). */
+    private void makeReplica(String day, int seq) {
+        JSONObject p = paper(paperId);
+        if (p == null) return;
+        try {
+            p.put("country", Papers_countryName(p.optString("cc")));
+        } catch (org.json.JSONException ignored) {
+            // without the country
+        }
+        progress.setText("Making today's replica\u2026");
+        if (waitText != null) waitText.setText("\uD83D\uDDDE\uFE0F\n\nMaking today's " + paperName()
+                + "\nfrom its website\u2026\n\n(the first time takes a minute or two)");
+        Replica.make(this, root, edition, p, day, new Replica.Done() {
+            @Override
+            public void progress(String text, int percent) {
+                if (seq != openSeq) return;
+                progress.setText(text);
+                if (waitText != null) waitText.setText("\uD83D\uDDDE\uFE0F\n\nMaking today's " + paperName() + "\n\n" + text + "\n" + percent + "%");
+            }
+
+            @Override
+            public void ready(Epaper.Issue is) {
+                if (seq != openSeq) return;
+                showIssue(is, 0, seq);
+            }
+
+            @Override
+            public void failed(String why) {
+                if (seq != openSeq) return;
+                showError(why);
+            }
+        });
+    }
+
+    private static String Papers_countryName(String cc) {
+        return cc == null || cc.isEmpty() ? "" : new Locale("", cc).getDisplayCountry(Locale.ENGLISH);
+    }
+
+    // ------------------------------------------------------------------ the newspapers
+
+    private JSONArray loadCatalog() {
+        try (java.io.InputStream in = getAssets().open("papers.json")) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            return new JSONArray(o.toString("UTF-8"));
+        } catch (IOException | org.json.JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    private JSONObject paper(String id) {
+        for (int i = 0; i < catalog.length(); i++) {
+            JSONObject p = catalog.optJSONObject(i);
+            if (p != null && id.equals(p.optString("id"))) return p;
+        }
+        return null;
+    }
+
+    private String paperName() {
+        if (TELEGRAPH.equals(paperId)) return "The Telegraph";
+        JSONObject p = paper(paperId);
+        return p == null ? "Newspaper" : p.optString("name");
+    }
+
+    private Epaper.Edition currentEdition() {
+        if (TELEGRAPH.equals(paperId)) return Epaper.edition(pr.getString("edition", "calcutta"));
+        return Epaper.replica(paperId, paperName());
+    }
+
+    /** 📰 Every newspaper: The Telegraph (its printed e-paper) first, then the replicas, grouped by country. */
+    private void pickPaper() {
+        List<String> ids = new ArrayList<>();
+        List<CharSequence> names = new ArrayList<>();
+        ids.add(TELEGRAPH);
+        names.add("\uD83C\uDDEE\uD83C\uDDF3  The Telegraph  \u2022  printed e-paper");
+        for (int i = 0; i < catalog.length(); i++) {
+            JSONObject p = catalog.optJSONObject(i);
+            if (p == null || TELEGRAPH.equals(p.optString("id"))) continue;
+            ids.add(p.optString("id"));
+            names.add(flag(p.optString("cc")) + "  " + p.optString("name") + "  \u2022  " + Papers_countryName(p.optString("cc")) + " (replica)");
+        }
+        new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("Newspapers")
+                .setSingleChoiceItems(names.toArray(new CharSequence[0]), Math.max(0, ids.indexOf(paperId)), (d, w) -> {
+                    d.dismiss();
+                    paperId = ids.get(w);
+                    pr.edit().putString("paper", paperId).apply();
+                    edition = currentEdition();
+                    title.setText(paperName());
+                    mem.evictAll();
+                    open(null);
+                }).show();
+    }
+
+    private static String flag(String cc) {
+        if (cc == null || cc.length() != 2) return "\uD83D\uDCF0";
+        int a = 0x1F1E6 + (Character.toUpperCase(cc.charAt(0)) - 'A');
+        int b = 0x1F1E6 + (Character.toUpperCase(cc.charAt(1)) - 'A');
+        return new String(Character.toChars(a)) + new String(Character.toChars(b));
+    }
+
+    // ------------------------------------------------------------------ 📄 the paper as a PDF
+
+    private void askPdf() {
+        if (issue == null) {
+            Toast.makeText(this, "Open a paper first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String name = paperName().replaceAll("[^A-Za-z0-9 ]", "").trim().replace(' ', '-') + "-" + issue.day + ".pdf";
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/pdf").putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(i, SAVE_PDF);
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "No place to save files on this tablet", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != SAVE_PDF || res != RESULT_OK || data == null || data.getData() == null || issue == null) return;
+        Uri uri = data.getData();
+        Epaper.Issue is = issue;
+        Toast.makeText(this, "Making the PDF\u2026", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String msg;
+            PdfDocument doc = new PdfDocument();
+            try {
+                int n = 0;
+                for (Epaper.Page p : is.pages) {
+                    n++;
+                    int k = n;
+                    h.post(() -> progress.setText("Making the PDF \u2022 page " + k + " of " + is.pages.size()));
+                    File f = Epaper.pageFile(this, is, p);
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(f.getPath(), o);
+                    o.inJustDecodeBounds = false;
+                    o.inSampleSize = o.outWidth > 2600 ? 2 : 1;
+                    Bitmap b = BitmapFactory.decodeFile(f.getPath(), o);
+                    if (b == null) continue;
+                    // a page of the PDF has the page's own shape; 1 point = 1/72 inch, a newspaper page ~ 33 cm wide
+                    int pw = 936, ph = Math.round(936f * b.getHeight() / b.getWidth());
+                    PdfDocument.Page pg = doc.startPage(new PdfDocument.PageInfo.Builder(pw, ph, n).create());
+                    android.graphics.Canvas c = pg.getCanvas();
+                    c.drawBitmap(b, null, new android.graphics.Rect(0, 0, pw, ph), new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+                    doc.finishPage(pg);
+                    b.recycle();
+                }
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new IOException("could not open the file");
+                    doc.writeTo(out);
+                }
+                msg = "PDF saved: " + is.pages.size() + " pages";
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                msg = "Could not make the PDF: " + e.getMessage();
+            } finally {
+                doc.close();
+            }
+            String m = msg;
+            h.post(() -> {
+                progress.setText("");
+                Toast.makeText(this, m, Toast.LENGTH_LONG).show();
             });
         }).start();
     }
@@ -405,8 +605,10 @@ public class MainActivity extends Activity {
         String[] keepNames = {"7 days", "14 days", "30 days", "Always"};
         String theme = pr.getString("theme", "system");
         int keep = pr.getInt("keep_days", 14);
+        boolean replica = edition.replica();
         String[] rows = {
-                "\uD83D\uDDDE\uFE0F  Edition: " + edition.name,
+                replica ? "\uD83D\uDD04  Make today's replica again (newest news)" : "\uD83D\uDDDE\uFE0F  Edition: " + edition.name,
+                "\uD83D\uDCC4  Save this paper as PDF",
                 "\uD83C\uDF17  Look: " + themeNames[Math.max(0, java.util.Arrays.asList(themes).indexOf(theme))],
                 "\uD83D\uDDC2\uFE0F  Keep papers on the tablet: " + keepNames[Math.max(0, indexOf(keeps, keep))],
                 "\uD83E\uDDF9  Delete saved papers (" + Epaper.savedMb(this) + " MB)",
@@ -415,13 +617,24 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this, dialogTheme())
                 .setTitle("Settings")
                 .setItems(rows, (d, w) -> {
+                    if (w == 0 && replica) {
+                        if (issue != null) deleteDay(issue);
+                        mem.evictAll();
+                        open(null);
+                        return;
+                    }
+                    if (w == 1) {
+                        askPdf();
+                        return;
+                    }
+                    if (w > 1) w--;
                     if (w == 0) {
                         String[] eds = Epaper.editionNames().toArray(new String[0]);
                         new AlertDialog.Builder(this, dialogTheme()).setTitle("Edition")
                                 .setSingleChoiceItems(eds, java.util.Arrays.asList(Epaper.EDITIONS).indexOf(edition), (dd, k) -> {
                                     dd.dismiss();
-                                    edition = Epaper.EDITIONS[k];
-                                    pr.edit().putString("edition", edition.id).apply();
+                                    pr.edit().putString("edition", Epaper.EDITIONS[k].id).apply();
+                                    edition = currentEdition();
                                     open(null);
                                 }).show();
                     } else if (w == 1) {
@@ -453,12 +666,23 @@ public class MainActivity extends Activity {
                     } else {
                         new AlertDialog.Builder(this, dialogTheme()).setTitle("World Newspaper")
                                 .setMessage("The Telegraph, exactly as it was printed, from the paper's own e-paper "
-                                        + "(epaper.telegraphindia.com).\n\nDrag the edge of a page, or tap \u25B6, to turn it. "
+                                        + "(epaper.telegraphindia.com).\n\nEvery other newspaper (\uD83D\uDCF0) is a replica: the app reads "
+                                        + "the paper's own website in a hidden browser and sets it as printed pages. Only what the "
+                                        + "website shows for free is used.\n\nDrag the edge of a page, or tap \u25B6, to turn it. "
                                         + "Pinch or double-tap a page to read the small print. Turn the tablet sideways to see "
                                         + "two pages side by side.\n\nVersion " + versionName())
                                 .setPositiveButton("OK", null).show();
                     }
                 }).show();
+    }
+
+    private void deleteDay(Epaper.Issue is) {
+        File dir = Epaper.dayDir(this, is.edition, is.day);
+        File[] k = dir.listFiles();
+        if (k != null) for (File x : k) //noinspection ResultOfMethodCallIgnored
+            x.delete();
+        //noinspection ResultOfMethodCallIgnored
+        dir.delete();
     }
 
     private static int indexOf(int[] a, int v) {
