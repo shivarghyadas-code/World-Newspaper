@@ -184,7 +184,7 @@ function handlers() {
   const h = {
     init: () => ({
       // extra: films, business, crime, Kolkata — switched with the turned-round switches, not a topic_ switch
-      settings: store.settings(), topics: T.COLLECT.map((id) => { const p = require('./core/papers').paper(id); return { id, name: T.NAME[id], short: T.SHORT[id], emoji: T.EMOJI[id], color: T.COLOR[id], extra: !T.ALL.includes(id), cc: p ? p.cc : '', country: p ? new Intl.DisplayNames(['en'], { type: 'region' }).of(p.cc) : '' }; }),
+      settings: store.settings(), topics: T.COLLECT.map((id) => { const p = require('./core/papers').paper(id); return { id, name: T.NAME[id], short: T.SHORT[id], emoji: T.EMOJI[id], color: T.COLOR[id], extra: !T.ALL.includes(id), cc: p ? p.cc : '', sections: p ? p.sections.map((x) => x[0]) : [], country: p ? new Intl.DisplayNames(['en'], { type: 'region' }).of(p.cc) : '' }; }),
       busy: fetcher.state.running, status: fetcher.state.status, version: app.getVersion(), today: today(),
     }),
     // a topic switched off keeps its stories, hidden until it is switched on again (starred ones still show)

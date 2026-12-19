@@ -500,6 +500,12 @@
     const tag = $('chips');
     tag.textContent = '';
     $('btnWords').classList.toggle('on', wordsMode);
+    if (!wordsMode && !binMode) {
+      const rp = el('button', 'chip', '\u{1F4F0} Read as newspaper');
+      rp.title = 'Read the paper as pages that turn';
+      rp.onclick = () => readAsNewspaper();
+      tag.appendChild(rp);
+    }
     if (current && current.label !== 'All') {
       const pill = el('button', 'chip on', current.label + '  \u2715');
       pill.style.background = current.color;
@@ -1291,6 +1297,8 @@
       s += '\n\n(' + n.source + ')';
       try { await navigator.clipboard.writeText(s); toast('Copied'); } catch (e) { toast('Could not copy'); }
     };
+    const pagesBtn = isPaper(n.topic) ? el('button', 'btn', '\u{1F4F0} See it on the newspaper page') : null;
+    if (pagesBtn) pagesBtn.onclick = () => openPaper(n.topic, n.day, n.id);
     const del = el('button', 'btn red', 'Delete');
     del.onclick = async () => {
       if (!confirm('Delete this news? It goes to \u{1F5D1}\uFE0F Deleted, where you can restore it.')) return;
@@ -1312,7 +1320,7 @@
         await KN.deleteForever(n.id); closeArticle(); reload();
       };
       acts.append(restore, forever);
-    } else acts.append(star, copy, del);
+    } else { acts.append(star, copy, del); if (pagesBtn) acts.append(pagesBtn); }
     a.appendChild(acts);
     a.appendChild(el('div', 'foot', 'Saved ' + new Date(n.saved).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + '  •  from ' + n.source));
     $('placeholder').hidden = true;
@@ -1798,6 +1806,7 @@
     const i = await KN.init();
     topics = i.topics;
     settings = i.settings;
+    setupPaper();
     applyLook();
     setZoom(Number(settings.story_zoom) || 1, false);
     setWordZoom(Number(settings.word_zoom) || 1, false);
@@ -1895,6 +1904,370 @@
     });
     setInterval(() => { if (!busy) showStatus(); }, 60000);
   }
+
+  // ================================================================ 📰 read as newspaper (pages that curl like paper)
+  // One day of one newspaper as real pages: the front page first, then a page per article. Drag the right edge (or
+  // click ▶ / the turned-up corner / the → key) and the page curls over like paper; the back of the sheet shows the
+  // printing faintly, the wrong way round. In a wide window two pages lie side by side like an open newspaper.
+  const npPretty = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const NP = { paper: null, day: '', items: [], page: 0, spread: false, turning: false };
+
+  function npWide() { return window.innerWidth >= 1150; }
+
+  async function openPaper(paperId, day, articleId) {
+    const t = topic(paperId);
+    if (!t || !t.cc) return;
+    const all = await KN.list(paperId, '', false);
+    const items = all.filter((n) => n.day === day);
+    const order = (n) => { const s = (n.checked || '').split(' \u2022 ')[0].trim().toLowerCase(); const i = (t.sections || []).findIndex((x) => x.toLowerCase() === s); return i < 0 ? 999 : i; };
+    items.sort((a, b) => (order(a) - order(b)) || (b.time - a.time));
+    NP.paper = t; NP.day = day; NP.items = items; NP.spread = npWide();
+    const at = articleId ? items.findIndex((n) => n.id === articleId) + 1 : 0;
+    NP.page = NP.spread ? at - (at % 2) : at;
+    $('npName').textContent = t.emoji + '  ' + t.name;
+    $('paperPop').style.setProperty('--npc', t.color);
+    $('paperPop').hidden = false;
+    npShow();
+  }
+  function closePaper() { if (!NP.turning) $('paperPop').hidden = true; }
+  const npTotal = () => NP.items.length + 1;
+  const npSection = (n) => ((n.checked || '').split(' \u2022 ')[0].trim() || 'News');
+
+  function npPage(i) {
+    const sheet = el('div', 'npage');
+    const col = el('div', 'npcol');
+    sheet.appendChild(col);
+    if (i === 0) npFront(col); else npArticle(col, NP.items[i - 1]);
+    col.appendChild(el('div', 'npfoot', '\u2014 ' + (i + 1) + ' \u2014'));
+    if (i + 1 < npTotal()) {
+      const corner = el('button', 'npcorner', '\u25B6');
+      corner.title = 'Turn the page';
+      corner.onclick = (e) => { e.stopPropagation(); npTurn(1); };
+      sheet.appendChild(corner);
+    }
+    return sheet;
+  }
+  function npPicture(col, n) {
+    const pics = splitMedia(n.pics);
+    if (!pics.length) return;
+    const [url, cap] = pics[0];
+    const fig = el('figure', 'nppic');
+    const img = el('img');
+    fig.appendChild(img);
+    if (cap) fig.appendChild(el('figcaption', null, cap));
+    col.appendChild(fig);
+    KN.picture(url).then((d) => { if (d) img.src = d; else fig.remove(); });
+  }
+  function npFront(col) {
+    const t = NP.paper;
+    col.appendChild(el('div', 'nprule thick'));
+    col.appendChild(el('div', 'npmast', t.name));
+    col.appendChild(el('div', 'nprule'));
+    const dr = el('div', 'npdate');
+    dr.appendChild(el('span', null, npPretty(NP.day).toUpperCase()));
+    dr.appendChild(el('span', null, t.emoji + ' ' + (t.country || '').toUpperCase()));
+    col.appendChild(dr);
+    col.appendChild(el('div', 'nprule thick'));
+    if (!NP.items.length) { col.appendChild(el('p', 'npbody', 'No articles of this paper are saved for this day.')); return; }
+    let lead = NP.items.slice(0, 8).findIndex((n) => splitMedia(n.pics).length);
+    if (lead < 0) lead = 0;
+    const n = NP.items[lead];
+    col.appendChild(el('div', 'npkick', npSection(n).toUpperCase()));
+    const h = el('h2', 'nphead big', n.title);
+    h.onclick = () => npTurnTo(lead + 1);
+    col.appendChild(h);
+    npPicture(col, n);
+    for (const p of (n.points || []).slice(0, 2)) col.appendChild(el('p', 'npbody', p));
+    const cont = el('div', 'npcont', 'Continued on page ' + (lead + 2) + '  \u25B6');
+    cont.onclick = () => npTurnTo(lead + 1);
+    col.appendChild(cont);
+    col.appendChild(el('div', 'nprule thick'));
+    col.appendChild(el('div', 'npinside', 'INSIDE TODAY'));
+    col.appendChild(el('div', 'nprule'));
+    NP.items.forEach((m, k) => {
+      if (k === lead) return;
+      const row = el('div', 'nprow');
+      const tx = el('div');
+      tx.appendChild(el('div', 'npkick small', npSection(m).toUpperCase()));
+      tx.appendChild(el('div', 'nprowt', m.title));
+      row.appendChild(tx);
+      row.appendChild(el('div', 'nppg', 'p. ' + (k + 2)));
+      row.onclick = () => npTurnTo(k + 1);
+      col.appendChild(row);
+    });
+  }
+  function npArticle(col, n) {
+    const head = el('div', 'nprun');
+    head.appendChild(el('span', 'npserif', NP.paper.name));
+    head.appendChild(el('span', null, npPretty(n.day)));
+    col.appendChild(head);
+    col.appendChild(el('div', 'nprule'));
+    col.appendChild(el('div', 'npkick', npSection(n).toUpperCase()));
+    col.appendChild(el('h2', 'nphead', n.title));
+    const d = new Date(n.time);
+    col.appendChild(el('div', 'npby', d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + ' \u2022 ' + clock(n.time)));
+    npPicture(col, n);
+    const text = el('div', 'nptext');
+    if (!(n.points || []).length) text.appendChild(el('p', 'npbody', 'This article\u2019s text is not saved yet. Click \u201COpen article\u201D to bring it in.'));
+    for (const p of n.points || []) text.appendChild(el('p', 'npbody', fix(p)));
+    col.appendChild(text);
+    if ((n.checked || '').includes('only this part')) col.appendChild(el('div', 'nppaid', 'The newspaper gives only this part for free.'));
+    const open = el('div', 'npcont', 'Open article (words, star, copy)  \u2197');
+    open.onclick = () => { closePaper(); openArticle(n.id, n); };
+    col.appendChild(open);
+  }
+  function npHolder(i) {
+    const f = el('div', 'npholder' + (NP.spread ? ' two' : ''));
+    f.appendChild(npPage(i));
+    if (NP.spread) {
+      f.appendChild(i + 1 < npTotal() ? npPage(i + 1) : el('div', 'npage blank'));
+      f.appendChild(el('div', 'npspine'));
+    }
+    return f;
+  }
+  function npBar() {
+    const tot = npTotal();
+    $('npPage').textContent = NP.spread && NP.page + 1 < tot ? 'Pages ' + (NP.page + 1) + '\u2013' + (NP.page + 2) + ' of ' + tot : 'Page ' + (NP.page + 1) + ' of ' + tot;
+    $('npPrev').disabled = NP.page === 0;
+    $('npNext').disabled = NP.page + (NP.spread ? 2 : 1) >= tot;
+  }
+  function npShow() {
+    const b = $('npBook');
+    b.textContent = '';
+    b.appendChild(npHolder(NP.page));
+    npBar();
+  }
+  function npTurn(dir) {
+    const step = NP.spread ? 2 : 1;
+    const target = NP.page + dir * step;
+    if (dir > 0 && target >= npTotal()) return;
+    if (dir < 0 && NP.page === 0) return;
+    npTurnTo(Math.max(0, target));
+  }
+  function npTurnTo(target) {
+    if (NP.turning) return;
+    if (NP.spread) target -= target % 2;
+    if (target === NP.page || target < 0 || target >= npTotal()) return;
+    const c = npBegin(target, false);
+    npPlay(c, target > NP.page, () => npFinish(c, true));
+  }
+
+  // --- the curl. The corner C is pulled to P; the fold is the line half-way between them, at right angles to CP.
+  // The part of the page beyond the fold is lifted (the page underneath shows), and drawn again mirrored across the
+  // fold: that is the flap.
+  function clipHalf(poly, keep) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const ka = keep(a), kb = keep(b);
+      if (ka >= 0) out.push(a);
+      if ((ka >= 0) !== (kb >= 0)) { const t = ka / (ka - kb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  }
+  const polyCss = (p) => (p.length ? 'polygon(' + p.map((q) => q[0].toFixed(1) + 'px ' + q[1].toFixed(1) + 'px').join(',') + ')' : 'polygon(0 0)');
+
+  function npBegin(target, top) {
+    NP.turning = true;
+    const b = $('npBook');
+    const W = b.clientWidth, H = b.clientHeight;
+    const forward = target > NP.page;
+    const cur = b.firstChild;
+    const tgt = npHolder(target);
+    // forward: the current pages curl away from over the target; back: the target pages come back over the current
+    const front = forward ? cur : tgt, under = forward ? tgt : cur;
+    b.textContent = '';
+    b.appendChild(under);
+    // under the lifted part: a shadow along the fold
+    const shadeBox = el('div', 'npclip'), shade = el('div', 'npshade');
+    shadeBox.appendChild(shade);
+    b.appendChild(shadeBox);
+    b.appendChild(front);
+    // the flap (with a soft shadow of its own)
+    const flapWrap = el('div', 'npflapwrap'), flap = el('div', 'npflap');
+    if (NP.spread) {
+      // the back of the turning sheet is the next left-hand page
+      const lower = forward ? tgt : cur;
+      const backPage = lower.firstChild.cloneNode(true);
+      backPage.classList.add('npback');
+      backPage.style.left = W / 2 + 'px';
+      backPage.style.width = W / 2 + 'px';
+      flap.appendChild(backPage);
+      const dim = el('div', 'npdim');
+      flap.appendChild(dim);
+      copyPictures(lower.firstChild, backPage);
+    } else {
+      const seen = front.cloneNode(true);
+      flap.appendChild(seen);
+      flap.appendChild(el('div', 'npwash'));
+      copyPictures(front, seen);
+    }
+    flapWrap.appendChild(flap);
+    const glossBox = el('div', 'npclip'), gloss = el('div', 'npgloss');
+    glossBox.appendChild(gloss);
+    b.appendChild(flapWrap);
+    b.appendChild(glossBox);
+    const hinge = NP.spread ? W / 2 : 0;
+    const c = { forward, target, front, under, flap, shade, shadeBox, gloss, glossBox, W, H, hinge, cx: W, cy: top ? 0 : H, px: W, py: top ? 0 : H };
+    c.done = 2 * hinge - W;
+    npPull(c, forward ? c.cx : c.done, c.cy);
+    return c;
+  }
+  function copyPictures(from, to) {
+    const a = from.querySelectorAll('img'), z = to.querySelectorAll('img');
+    a.forEach((img, i) => { if (z[i] && img.src) z[i].src = img.src; });
+    const sa = from.querySelectorAll('.npcol'), sz = to.querySelectorAll('.npcol');
+    sa.forEach((s, i) => { if (sz[i]) sz[i].scrollTop = s.scrollTop; });
+  }
+  function npPull(c, x, y) {
+    const { W, H, hinge } = c;
+    const span = W - hinge;
+    let dx = x - hinge, dy = y - c.cy, d = Math.hypot(dx, dy);
+    if (d > span) { x = hinge + dx * span / d; y = c.cy + dy * span / d; }
+    const oy = H - c.cy, diag = Math.hypot(span, H);
+    dx = x - hinge; dy = y - oy; d = Math.hypot(dx, dy);
+    if (d > diag) { x = hinge + dx * diag / d; y = oy + dy * diag / d; }
+    c.px = x; c.py = y;
+    const vx = x - c.cx, vy = y - c.cy, len = Math.hypot(vx, vy);
+    const rect = [[0, 0], [W, 0], [W, H], [0, H]];
+    if (len < 0.5) {
+      c.front.style.clipPath = 'none';
+      c.flap.style.display = 'none';
+      c.shadeBox.style.display = c.glossBox.style.display = 'none';
+      return;
+    }
+    c.flap.style.display = c.shadeBox.style.display = c.glossBox.style.display = '';
+    const nx = vx / len, ny = vy / len, mx = (c.cx + x) / 2, my = (c.cy + y) / 2;
+    const side = (p) => (p[0] - mx) * nx + (p[1] - my) * ny;          // > 0: the finger's side of the fold
+    const flat = clipHalf(rect, side);                                   // the part still lying flat
+    const sheet = clipHalf([[hinge, 0], [W, 0], [W, H], [hinge, H]], (p) => -side(p));   // the lifted part of the sheet
+    c.front.style.clipPath = polyCss(flat);
+    // the flap: drawing at X shows at its mirror across the fold
+    const k = 2 * (mx * nx + my * ny);
+    const a = 1 - 2 * nx * nx, bb = -2 * nx * ny, dd = 1 - 2 * ny * ny;
+    c.flap.style.clipPath = polyCss(sheet);
+    c.flap.style.transform = 'matrix(' + [a, bb, bb, dd, k * nx, k * ny].map((v) => v.toFixed(5)).join(',') + ')';
+    const mirror = (p) => [a * p[0] + bb * p[1] + k * nx, bb * p[0] + dd * p[1] + k * ny];
+    // shadow on the page underneath, along the fold
+    c.shadeBox.style.clipPath = polyCss(sheet);
+    const ang = Math.atan2(-ny, -nx) * 180 / Math.PI;
+    Object.assign(c.shade.style, { left: mx + 'px', top: (my - 2 * (W + H)) + 'px', height: 4 * (W + H) + 'px', transform: 'rotate(' + ang + 'deg)' });
+    // light and shade across the flap, so it looks bent
+    c.glossBox.style.clipPath = polyCss(sheet.map(mirror));
+    const ang2 = Math.atan2(ny, nx) * 180 / Math.PI;
+    Object.assign(c.gloss.style, { left: mx + 'px', top: (my - 2 * (W + H)) + 'px', height: 4 * (W + H) + 'px', width: Math.min(len / 2, 70) + 'px', transform: 'rotate(' + ang2 + 'deg)' });
+  }
+  function npAnimate(ms, f, end) {
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / ms);
+      f(0.5 - 0.5 * Math.cos(Math.PI * t));
+      if (t < 1) requestAnimationFrame(step); else end();
+    };
+    f(0);
+    requestAnimationFrame(step);
+  }
+  function npPlay(c, forward, end) {
+    const sx = c.cx, sy = c.cy, ex = c.done;
+    npAnimate(NP.spread ? 900 : 760, (t) => {
+      const kk = forward ? t : 1 - t;
+      npPull(c, sx + (ex - sx) * kk, sy - Math.sin(Math.PI * kk) * c.H * 0.22);
+    }, end);
+  }
+  /** changed: the target page is the one shown now. */
+  function npFinish(c, changed) {
+    const b = $('npBook');
+    const keep = changed ? c.target : NP.page;
+    NP.page = keep;
+    b.textContent = '';
+    const stay = (changed === c.forward) ? c.under : c.front;
+    stay.style.clipPath = 'none';
+    b.appendChild(stay);
+    NP.turning = false;
+    npBar();
+  }
+  // your mouse (or finger on a touch screen) on the edge of the page
+  let npDrag = null;
+  function npDown(e) {
+    if (NP.turning || $('paperPop').hidden) return;
+    const b = $('npBook'), r = b.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const fwd = x > r.width - 70 && NP.page + (NP.spread ? 2 : 1) < npTotal();
+    const back = x < 50 && NP.page > 0;
+    if (!fwd && !back) return;
+    npDrag = { sx: x, sy: y, fwd, started: false, c: null, lastX: x, lastT: performance.now(), v: 0 };
+  }
+  function npMove(e) {
+    if (!npDrag) return;
+    const r = $('npBook').getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (!npDrag.started) {
+      if (Math.abs(x - npDrag.sx) < 10) return;
+      npDrag.started = true;
+      const step = NP.spread ? 2 : 1;
+      npDrag.c = npBegin(npDrag.fwd ? NP.page + step : Math.max(0, NP.page - step), npDrag.sy < r.height / 2);
+    }
+    const now = performance.now();
+    npDrag.v = (x - npDrag.lastX) / Math.max(1, now - npDrag.lastT) * 1000;
+    npDrag.lastX = x; npDrag.lastT = now;
+    npPull(npDrag.c, x, y);
+    e.preventDefault();
+  }
+  function npUp() {
+    if (!npDrag) return;
+    const d = npDrag;
+    npDrag = null;
+    if (!d.started) return;
+    const c = d.c, x = c.px, y = c.py;
+    const mid = (c.cx + c.done) / 2;
+    const over = d.v < -600 || (d.v < 600 && x < mid);
+    const tx = over ? c.done : c.cx, ty = c.cy;
+    npAnimate(320, (t) => npPull(c, x + (tx - x) * t, y + (ty - y) * t), () => npFinish(c, c.forward === over));
+  }
+  function setupPaper() {
+    $('npClose').onclick = closePaper;
+    $('npPrev').onclick = () => npTurn(-1);
+    $('npNext').onclick = () => npTurn(1);
+    const b = $('npBook');
+    b.addEventListener('pointerdown', npDown);
+    window.addEventListener('pointermove', npMove);
+    window.addEventListener('pointerup', npUp);
+    document.addEventListener('keydown', (e) => {
+      if ($('paperPop').hidden) return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); npTurn(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); npTurn(-1); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePaper(); }
+    }, true);
+    window.addEventListener('resize', () => {
+      if ($('paperPop').hidden || NP.turning) return;
+      const w = npWide();
+      if (w !== NP.spread) { NP.spread = w; if (w) NP.page -= NP.page % 2; npShow(); }
+    });
+  }
+  /** The chip: the chosen paper's latest day, or a list of papers to choose from. */
+  async function readAsNewspaper() {
+    if (filter && topic(filter).cc) {
+      const l = await KN.list(filter, '', false);
+      if (!l.length) { toast('No articles of ' + topic(filter).name + ' saved yet.'); return; }
+      openPaper(filter, l[0].day);
+      return;
+    }
+    const box = $('npChoose');
+    box.textContent = '';
+    let any = false;
+    for (const t of topics) {
+      if (!t.cc) continue;
+      const l = await KN.list(t.id, '', false);
+      if (!l.length) continue;
+      any = true;
+      const row = el('div', 'dateRow', t.emoji + '  ' + t.name + '   \u2022 ' + npPretty(l[0].day));
+      row.onclick = () => { $('npChoosePop').hidden = true; openPaper(t.id, l[0].day); };
+      box.appendChild(row);
+    }
+    if (!any) { toast('No newspaper saved yet. Click \u21BB to bring in today\u2019s papers.'); return; }
+    $('npChoosePop').hidden = false;
+  }
+
 
   start();
 })();

@@ -34,6 +34,24 @@
   </main>
 </div>
 
+<div id="paperPop" hidden>
+  <div class="npbar">
+    <button class="npbtn" id="npClose" title="Close (Esc)">&#x2715;</button>
+    <div class="npname" id="npName"></div>
+    <div class="nppagel" id="npPage"></div>
+    <button class="npbtn" id="npPrev" title="Turn back (&#x2190;)">&#x25C0;</button>
+    <button class="npbtn" id="npNext" title="Turn the page (&#x2192;)">&#x25B6;</button>
+  </div>
+  <div id="npBook"></div>
+</div>
+
+<div id="npChoosePop" class="pop" hidden>
+  <div class="popcard">
+    <div class="pophead">&#x1F4F0; Read as newspaper <button class="x" data-close="npChoosePop">&#x2715;</button></div>
+    <div id="npChoose"></div>
+  </div>
+</div>
+
 <div id="drawer" class="pop drawerpop" hidden>
   <nav class="drawer">
     <div class="pophead">Menu <button class="x" data-close="drawer">&#x2715;</button></div>

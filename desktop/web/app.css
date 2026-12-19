@@ -491,3 +491,56 @@ body:not(.dark) .pdfrange .datef { color-scheme: light; }
 .card.picked::before { content: '\2714'; position: absolute; top: 8px; right: 12px; color: #DC2626; font-weight: 700; }
 .card { position: relative; }
 .binbar.floating { position: sticky; top: 0; z-index: 6; backdrop-filter: blur(14px); }
+
+/* ---------------------------------------------------------------- 📰 read as newspaper (pages that curl like paper) */
+#paperPop { position: fixed; inset: 0; z-index: 40; background: #5E5A52; display: flex; flex-direction: column; --npc: #1E3A8A;
+  --paper: #FBF7EC; --pink: #1A1A1A; --psub: #5B5549; --prule: #2A2A2A; }
+body.dark #paperPop { background: #0E0E0D; --paper: #1F1E1B; --pink: #EAE5D8; --psub: #A8A296; --prule: #6B665C; }
+#paperPop[hidden] { display: none; }
+.npbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; }
+.npbtn { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; font-size: 15px; }
+.npbtn:disabled { opacity: .35; cursor: default; }
+.npname { flex: 1; font: 700 17px Georgia, "Times New Roman", serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nppagel { font-size: 13px; opacity: .85; margin-right: 4px; }
+#npBook { position: relative; flex: 1; margin: 2px 14px 14px; touch-action: none; }
+.npholder { position: absolute; inset: 0; display: flex; }
+.npage { position: relative; flex: 1; min-width: 0; background: var(--paper); color: var(--pink); border-radius: 3px; box-shadow: 0 2px 10px rgba(0,0,0,.35); overflow: hidden; }
+.npage.blank { background: transparent; box-shadow: none; }
+.npcol { position: absolute; inset: 0; overflow-y: auto; padding: 22px 30px 26px; font-family: Georgia, "Times New Roman", serif; }
+.npspine { position: absolute; top: 0; bottom: 0; left: 50%; width: 26px; margin-left: -13px; pointer-events: none;
+  background: linear-gradient(to right, rgba(0,0,0,0), rgba(0,0,0,.25), rgba(0,0,0,0)); }
+.nprule { border-top: 1px solid var(--prule); margin: 3px 0; }
+.nprule.thick { border-top: 3px double var(--prule); }
+.npmast { text-align: center; font-weight: 700; font-size: 44px; padding: 8px 0 6px; letter-spacing: .01em; }
+.npdate { display: flex; justify-content: space-between; font: 700 11px "Segoe UI", sans-serif; color: var(--psub); padding: 4px 0; }
+.npkick { color: var(--npc); font: 700 12px "Segoe UI", sans-serif; letter-spacing: .08em; margin: 16px 0 4px; }
+.npkick.small { font-size: 10px; margin: 0; }
+.nphead { font-size: 27px; line-height: 1.12; margin: 0; cursor: pointer; }
+.nphead.big { font-size: 32px; }
+.npby { color: var(--psub); font: 12px "Segoe UI", sans-serif; margin: 6px 0 4px; }
+.nppic { margin: 12px 0 4px; }
+.nppic img { width: 100%; max-height: 360px; object-fit: cover; display: block; background: rgba(0,0,0,.06); }
+.nppic figcaption { color: var(--psub); font-style: italic; font-size: 12.5px; margin-top: 4px; }
+.npbody { font-size: 17px; line-height: 1.55; text-align: justify; hyphens: auto; margin: 10px 0 0; }
+.nptext .npbody:first-child::first-letter { float: left; font-size: 3.1em; line-height: .9; font-weight: 700; padding: 4px 6px 0 0; }
+.npcont { color: var(--npc); font: 700 13px "Segoe UI", sans-serif; margin: 14px 0 6px; cursor: pointer; }
+.npinside { font: 700 13px "Segoe UI", sans-serif; letter-spacing: .15em; padding: 8px 0 4px; }
+.nprow { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(127,127,127,.25); cursor: pointer; }
+.nprow > div:first-child { flex: 1; }
+.nprowt { font-weight: 700; font-size: 15.5px; line-height: 1.25; }
+.nppg { color: var(--psub); font: 700 13px "Segoe UI", sans-serif; }
+.npfoot { text-align: center; color: var(--psub); font-size: 12px; margin-top: 18px; }
+.nppaid { color: var(--psub); font-style: italic; font-size: 13px; margin-top: 8px; }
+.nprun { display: flex; justify-content: space-between; font: 11.5px "Segoe UI", sans-serif; color: var(--psub); }
+.nprun .npserif { font: 700 12px Georgia, serif; color: var(--pink); }
+.npcorner { position: absolute; right: 0; bottom: 0; width: 40px; height: 40px; border: 0; border-radius: 22px 0 0 0; color: var(--psub);
+  font-size: 11px; background: linear-gradient(135deg, var(--paper) 45%, rgba(0,0,0,.18)); box-shadow: -2px -2px 6px rgba(0,0,0,.18); }
+.npclip { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.npshade { position: absolute; width: 36px; transform-origin: 0 50%; background: linear-gradient(to right, rgba(0,0,0,.35), rgba(0,0,0,0)); }
+.npgloss { position: absolute; transform-origin: 0 50%; background: linear-gradient(to right, rgba(0,0,0,.28), rgba(0,0,0,.06) 40%, rgba(255,255,255,0)); }
+.npflapwrap { position: absolute; inset: 0; pointer-events: none; filter: drop-shadow(0 3px 10px rgba(0,0,0,.35)); }
+.npflap { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+.npwash { position: absolute; inset: 0; background: rgba(251,247,236,.80); }
+body.dark .npwash { background: rgba(31,30,27,.82); }
+.npback { position: absolute !important; top: 0; height: 100%; transform: scaleX(-1); flex: none; }
+.npdim { position: absolute; inset: 0; background: rgba(0,0,0,.06); }
