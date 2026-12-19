@@ -665,7 +665,11 @@
       fitBook();
       if (w !== S.spread) { S.spread = w; if (w) S.page -= S.page % 2; fitBook(); show(); }
     });
-    open(null);
+    // nothing is brought in or saved until a newspaper is chosen: the app opens on the menu of papers
+    $('title').textContent = 'World Newspaper';
+    $('sub').textContent = 'Choose a newspaper';
+    showMessage('\u{1F5DE}\uFE0F\n\nChoose a newspaper from the \u2630 menu.\n\nNothing is downloaded or saved until you click a paper.\nPapers you have opened are kept in \u{1F4DA} My papers.');
+    openMenu();
   }
   start();
 })();

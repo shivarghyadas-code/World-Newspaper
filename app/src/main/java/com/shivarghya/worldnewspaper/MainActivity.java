@@ -89,7 +89,26 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         setContentView(root);
         build();
-        open(null);
+        showStart();
+    }
+
+    /** Nothing is brought in or saved until a newspaper is chosen: the app opens on the menu of papers. */
+    private void showStart() {
+        issue = null;
+        book = null;
+        bookBox.removeAllViews();
+        title.setText("World Newspaper");
+        sub.setText("Choose a newspaper");
+        pageLabel.setText("");
+        progress.setText("");
+        TextView t = text("\uD83D\uDDDE\uFE0F\n\nChoose a newspaper from the \u2630 menu.\n\nNothing is downloaded or saved until you tap a paper.\n"
+                + "Papers you have opened are kept in \uD83D\uDCDA My papers.", 16, 0xEEFFFFFF, false);
+        t.setGravity(Gravity.CENTER);
+        t.setLineSpacing(0, 1.2f);
+        t.setPadding(dp(24), 0, dp(24), 0);
+        t.setOnClickListener(v -> openMenu(menuBtn));
+        bookBox.addView(t, new FrameLayout.LayoutParams(-1, -1));
+        root.post(() -> openMenu(menuBtn));
     }
 
     // ------------------------------------------------------------------ the look
@@ -185,6 +204,7 @@ public class MainActivity extends Activity {
         if (pr.getString("theme", "system").equals("system") && wantDark() != dark) {
             build();
             if (issue != null) showIssue(issue, book != null ? book.page() : 0, openSeq);
+            else showStart();
             return;
         }
         if (book != null) book.refit();
@@ -1078,6 +1098,7 @@ public class MainActivity extends Activity {
                     int at = book != null ? book.page() : 0;
                     build();
                     if (issue != null) showIssue(issue, at, openSeq);
+                    else showStart();
                 }))));
         c.addView(popRow("\uD83D\uDDC2\uFE0F  Keep papers on the tablet", keepNames[Math.max(0, indexOf(keeps, keep))], false, () -> closePop(() ->
                 popChoice(anchor, "Keep papers on the tablet", keepNames, indexOf(keeps, keep), k -> {
