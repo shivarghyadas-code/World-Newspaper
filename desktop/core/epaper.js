@@ -18,6 +18,9 @@ const EDITIONS = [
   { id: 'sbengal', name: 'South Bengal', path: 'sbengal-midnapurnadia/31' },
 ];
 const edition = (id) => EDITIONS.find((e) => e.id === id) || EDITIONS[0];
+/** The replica edition of a newspaper from papers.json (made from its website), not a printed e-paper. */
+const replicaEdition = (paperId, name) => ({ id: 'r_' + paperId, name, path: null, replica: true });
+const NOT_MADE = 'not made yet';
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const pad = (n) => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
@@ -50,6 +53,7 @@ class Epaper {
 
   /** The newest day the e-paper has for this edition. */
   async latestDay(e) {
+    if (e.replica) return today();
     const home = await get(SITE + '/');
     const re = new RegExp(esc(e.path) + '/(\\d{4}-\\d\\d-\\d\\d)/page-1\\.html', 'g');
     let best = '';
@@ -64,7 +68,8 @@ class Epaper {
   /** Every page of one day's paper: [{num, id, section}] (saved, so it opens without the internet). */
   async issue(e, day) {
     const dir = this.dayDir(e, day), list = path.join(dir, 'pages.json');
-    try { const p = JSON.parse(fs.readFileSync(list, 'utf8')); if (p.length) return p; } catch (x) { /* not saved yet */ }
+    try { const p = JSON.parse(fs.readFileSync(list, 'utf8')); if (p.length) return mainOnly(e, p); } catch (x) { /* not saved yet */ }
+    if (e.replica) throw new Error(NOT_MADE);
     const html = await get(SITE + '/' + e.path + '/' + day + '/page-1.html');
     const pre = esc(e.path + '/' + day + '/page-');
     const byNum = new Map();
@@ -81,7 +86,7 @@ class Epaper {
     const pages = [...byNum.values()].sort((a, b) => a.num - b.num);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(list, JSON.stringify(pages));
-    return pages;
+    return mainOnly(e, pages);
   }
 
   have(e, day, p) { try { return fs.statSync(path.join(this.dayDir(e, day), p.num + '.img')).size > 1000; } catch (x) { return false; } }
@@ -90,6 +95,7 @@ class Epaper {
   async pageFile(e, day, p) {
     const f = path.join(this.dayDir(e, day), p.num + '.img');
     if (this.have(e, day, p)) return f;
+    if (e.replica) throw new Error('This page of the replica is missing. Make the replica again.');
     let data;
     try {
       data = await get(IMG + day.replace(/-/g, '') + '/webepaper/photos/' + p.id + '.png', true);
@@ -116,7 +122,14 @@ class Epaper {
   savedMb() { return Math.round(size(this.root) / 1048576); }
   deleteAll() { fs.rmSync(this.root, { recursive: true, force: true }); }
 }
+/** Supplements printed with the paper (T2 and the like) are left out: only the main newspaper is shown. */
+const EXTRA = /^(t\s?2|t2\b.*|supplement.*|classifieds?|graphiti|telekids|know ?how|careers?|property|matrimonial.*|jobs.*)$/i;
+function mainOnly(e, pages) {
+  if (e.replica) return pages;
+  const cut = pages.findIndex((p, i) => i > 0 && EXTRA.test((p.section || '').trim()));
+  return cut > 0 ? pages.slice(0, cut) : pages;
+}
 function safeList(d) { try { return fs.readdirSync(d); } catch (x) { return []; } }
 function size(p) { try { const s = fs.statSync(p); return s.isFile() ? s.size : safeList(p).reduce((n, k) => n + size(path.join(p, k)), 0); } catch (x) { return 0; } }
 
-module.exports = { Epaper, EDITIONS, edition, today };
+module.exports = { Epaper, EDITIONS, edition, replicaEdition, today, NOT_MADE };

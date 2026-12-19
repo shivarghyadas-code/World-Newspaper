@@ -1,6 +1,10 @@
 # World Newspaper
 
-A private app for a Samsung Tab and a Windows PC that shows **The Telegraph exactly as it was printed**, page after page, like a real newspaper. Nothing else: no article lists, no copied text.
+A private app for a Samsung Tab and a Windows PC that shows newspapers as real printed pages, like a real newspaper:
+
+- **The Telegraph**: exactly as it was printed, from the paper's own e-paper (main paper only; T2 and other supplements are left out).
+- **Every other paper** (📰: Times of India, The Hindu, Indian Express, NYT, The Guardian, Dawn, The Straits Times and 40 more): a **replica edition**. The app reads the paper's own website in a hidden built-in browser and sets it as printed pages, with masthead, front page, a page per section, four columns, photos and "continued on page N". Pages are drawn sharp (2400 × 3712) so the print stays clear when enlarged. Only what the website shows for free is used.
+- **📄 Save this paper as PDF** (Settings) saves the day's pages as one PDF.
 
 - It opens on today's **front page** (Calcutta edition; North Bengal and South Bengal can be chosen in Settings).
 - **Turning pages:** drag the edge of a page with a finger or the mouse (or tap ▶, or press →) and the page **curls over like paper**. The back of the sheet shows the print faintly through.

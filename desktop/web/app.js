@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const ASPECT = 1625 / 2513;          // width / height of a printed page
-  const S = { settings: {}, editions: [], ed: 'calcutta', day: '', pages: [], page: 0, spread: false, turning: false, seq: 0, wantDay: null };
+  const S = { settings: {}, editions: [], papers: [], paper: 'telegraph_in', edKey: '', replica: false, ed: 'calcutta', day: '', pages: [], page: 0, spread: false, turning: false, seq: 0, wantDay: null };
   const pics = new Map();              // page number -> picture (the pages around the one being read)
 
   function toast(msg) {
@@ -15,6 +15,9 @@
   }
   const pretty = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const edName = () => (S.editions.find((e) => e.id === S.ed) || { name: 'Calcutta' }).name;
+  const isTelegraph = () => S.paper === 'telegraph_in';
+  const paperName = () => (isTelegraph() ? 'The Telegraph' : (S.papers.find((p) => p.id === S.paper) || { name: 'Newspaper' }).name);
+  const flagOf = (cc) => (cc && cc.length === 2 ? String.fromCodePoint(0x1F1E6 + cc.charCodeAt(0) - 65, 0x1F1E6 + cc.charCodeAt(1) - 65) : '\u{1F4F0}');
   function applyLook() {
     const t = S.settings.theme || 'system';
     const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -30,11 +33,22 @@
     $('book').textContent = '';
     $('book').style.width = $('book').style.height = '0';
     $('pageLabel').textContent = '';
-    $('sub').textContent = edName() + ' edition';
-    showMessage('\u{1F5DE}\uFE0F\n\nBringing in The Telegraph\u2026');
+    $('title').textContent = paperName();
+    $('sub').textContent = isTelegraph() ? edName() + ' edition' : 'Replica edition';
+    showMessage('\u{1F5DE}\uFE0F\n\nBringing in ' + paperName() + '\u2026');
     $('progress').textContent = 'Bringing in the newspaper\u2026';
-    const r = await EP.issue(S.ed, day);
+    let r = await EP.issue(S.paper, day);
     if (seq !== S.seq) return;
+    if (r && r.notMade) {
+      // the paper's website is read in a hidden window and set as printed pages
+      showMessage('\u{1F5DE}\uFE0F\n\nMaking today\u2019s ' + paperName() + ' from its website\u2026\n(the first time takes a minute or two)');
+      S.making = seq;
+      const m = await EP.makeReplica(S.paper);
+      if (seq !== S.seq) return;
+      S.making = 0;
+      r = m && m.ok ? await EP.issue(S.paper, day) : m;
+      if (seq !== S.seq) return;
+    }
     if (!r || !r.ok) {
       showMessage('Could not bring in the newspaper.\n' + ((r && r.error) || '') + '\n\nCheck the internet and try again.', true);
       $('progress').textContent = '';
@@ -43,7 +57,9 @@
     hideMessage();
     S.day = r.day;
     S.pages = r.pages;
-    $('sub').textContent = edName() + ' \u2022 ' + pretty(r.day) + (r.offline ? '  (saved copy)' : '');
+    S.edKey = r.ed;
+    S.replica = !!r.replica;
+    $('sub').textContent = (r.replica ? 'Replica' : edName()) + ' \u2022 ' + pretty(r.day) + (r.offline ? '  (saved copy)' : '');
     S.spread = wide();
     const at = Math.max(0, Math.min(S.pages.length - 1, r.at || 0));
     S.page = S.spread ? at - (at % 2) : at;
@@ -65,7 +81,7 @@
     const total = S.pages.length;
     let done = 0;
     const todo = [];
-    for (const p of S.pages) { if (await EP.have(S.ed, S.day, p)) done++; else todo.push(p); }
+    for (const p of S.pages) { if (await EP.have(S.paper, S.day, p)) done++; else todo.push(p); }
     const say = () => { $('progress').textContent = done >= total ? 'The whole paper is on this PC' : 'Bringing in the paper ' + done + ' of ' + total; };
     say();
     // the page being read first, then the rest in order
@@ -74,7 +90,7 @@
     const worker = async () => {
       while (next < todo.length && seq === S.seq) {
         const p = todo[next++];
-        await EP.bring(S.ed, S.day, p);
+        await EP.bring(S.paper, S.day, p);
         done++;
         if (seq === S.seq) say();
       }
@@ -90,7 +106,7 @@
     const p = S.pages[i];
     if (!p) return null;
     const seq = S.seq;
-    const d = await EP.page(S.ed, S.day, p);
+    const d = await EP.page(S.paper, S.day, p);
     if (seq !== S.seq) return null;
     if (d) {
       pics.set(i, d);
@@ -147,7 +163,7 @@
     $('pageLabel').textContent = sec ? label + '  \u2022  ' + sec : label;
     $('prev').disabled = S.page === 0;
     $('next').disabled = S.page + (S.spread ? 2 : 1) >= n;
-    EP.remember(S.ed + '_' + S.day, S.page);
+    EP.remember(S.edKey + '_' + S.day, S.page);
     warm();
   }
   function show() {
@@ -380,10 +396,34 @@
   }
   async function showSettings() {
     $('setEdition').value = S.ed;
+    $('edRow').hidden = !isTelegraph();
+    $('setRemake').hidden = isTelegraph();
     $('setTheme').value = S.settings.theme || 'system';
     $('setKeep').value = String(S.settings.keep_days == null ? 14 : S.settings.keep_days);
     $('setDelete').textContent = '\u{1F9F9} Delete saved papers (' + (await EP.savedMb()) + ' MB)';
     pop('settingsPop');
+  }
+
+  function showPapers() {
+    const box = $('papersList');
+    box.textContent = '';
+    const add = (id, label, note) => {
+      const r = el('div', 'row' + (id === S.paper ? ' on' : ''));
+      r.append(el('span', null, label), el('span', null, note));
+      r.onclick = async () => { closePop('papersPop'); S.paper = id; S.settings = await EP.setSetting('paper', id); pics.clear(); open(null); };
+      box.appendChild(r);
+    };
+    add('telegraph_in', '\u{1F1EE}\u{1F1F3}  The Telegraph', 'printed e-paper');
+    for (const p of S.papers) if (p.id !== 'telegraph_in') add(p.id, flagOf(p.cc) + '  ' + p.name, p.country + ' \u2022 replica');
+    pop('papersPop');
+  }
+  async function savePdf() {
+    closePop('settingsPop');
+    if (!total()) { toast('Open a paper first'); return; }
+    toast('Making the PDF\u2026');
+    const r = await EP.savePdf(S.paper, S.day);
+    if (r && r.ok) toast('PDF saved: ' + r.pages + ' pages');
+    else if (r && r.error) toast('Could not make the PDF: ' + r.error);
   }
 
   async function start() {
@@ -391,11 +431,23 @@
     S.settings = i.settings;
     S.editions = i.editions;
     S.ed = i.settings.edition || 'calcutta';
+    S.papers = i.papers || [];
+    S.paper = i.settings.paper || 'telegraph_in';
+    EP.onProgress((d) => {
+      if (!S.making || S.making !== S.seq) return;
+      $('progress').textContent = d.text;
+      showMessage('\u{1F5DE}\uFE0F\n\nMaking today\u2019s ' + paperName() + '\n\n' + d.text + '\n' + d.pct + '%');
+    });
+    $('btnPapers').onclick = showPapers;
+    $('setPdf').onclick = savePdf;
+    $('setRemake').onclick = async () => { closePop('settingsPop'); pics.clear(); S.seq++; showMessage('\u{1F5DE}\uFE0F\n\nMaking today\u2019s ' + paperName() + ' again\u2026'); const seq = ++S.seq; S.making = seq; const m = await EP.remakeReplica(S.paper); S.making = 0; if (seq === S.seq) { if (m && m.ok) open(null); else showMessage((m && m.error) || 'The replica could not be made.', true); } };
     applyLook();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyLook);
     const sel = $('setEdition');
     for (const e of S.editions) { const o = el('option', null, e.name); o.value = e.id; sel.appendChild(o); }
-    $('about').textContent = 'The Telegraph, exactly as it was printed, from the paper\u2019s own e-paper. Drag the edge of a page '
+    $('about').textContent = 'The Telegraph, exactly as it was printed, from the paper\u2019s own e-paper (main paper only). '
+      + 'Every other newspaper (\u{1F4F0}) is a replica: the app reads the paper\u2019s own website in a hidden window and sets it '
+      + 'as printed pages, using only what the website shows for free. Drag the edge of a page '
       + '(or click \u25B6, or press \u2192) to turn it. Double-click a page to read the small print, and drag to move around it. '
       + 'Version ' + i.version + '.';
     $('prev').onclick = () => turn(-1);
@@ -405,7 +457,7 @@
     $('btnSettings').onclick = showSettings;
     $('dateGo').onclick = () => { closePop('datePop'); if ($('dateIn').value) open($('dateIn').value); };
     $('dateToday').onclick = () => { closePop('datePop'); open(null); };
-    $('setEdition').onchange = async (e) => { S.settings = await EP.setSetting('edition', e.target.value); S.ed = e.target.value; closePop('settingsPop'); open(null); };
+    $('setEdition').onchange = async (e) => { S.settings = await EP.setSetting('edition', e.target.value); S.ed = e.target.value; closePop('settingsPop'); pics.clear(); open(null); };
     $('setTheme').onchange = async (e) => { S.settings = await EP.setSetting('theme', e.target.value); applyLook(); };
     $('setKeep').onchange = async (e) => { S.settings = await EP.setSetting('keep_days', Number(e.target.value)); };
     $('setDelete').onclick = async () => {

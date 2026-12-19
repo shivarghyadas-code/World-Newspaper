@@ -111,7 +111,7 @@ final class Epaper {
                     is.pages.add(p);
                 } catch (NumberFormatException ignored) { }
             }
-            if (!is.pages.isEmpty()) return is;
+            if (!is.pages.isEmpty()) return mainOnly(is);
         }
         if (e.replica()) throw new IOException(NOT_MADE);
         String html = text(SITE + "/" + e.path + "/" + day + "/page-1.html");
@@ -142,6 +142,20 @@ final class Epaper {
         try (FileOutputStream o = new FileOutputStream(list)) {
             o.write(sb.toString().getBytes(StandardCharsets.UTF_8));
         }
+        return mainOnly(is);
+    }
+
+    /** Supplements printed with the paper (T2 and the like): left out, only the main newspaper is shown. */
+    private static final Pattern EXTRA = Pattern.compile("(?i)^(t\\s?2|t2\\b.*|supplement.*|classifieds?|graphiti|telekids|know ?how|careers?|property|matrimonial.*|jobs.*)$");
+
+    /** Only the main newspaper: the pages before the first supplement (T2 ...). Replicas are kept whole. */
+    static Issue mainOnly(Issue is) {
+        if (is.edition.replica()) return is;
+        int cut = -1;
+        for (int i = 1; i < is.pages.size(); i++) {
+            if (EXTRA.matcher(is.pages.get(i).section.trim()).matches()) { cut = i; break; }
+        }
+        if (cut > 0) is.pages.subList(cut, is.pages.size()).clear();
         return is;
     }
 
