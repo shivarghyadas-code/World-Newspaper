@@ -44,7 +44,8 @@
         if (e && e.getAttribute('url') && !/\.(mp3|mp4)(\?|$)/i.test(e.getAttribute('url'))) { img = e.getAttribute('url'); break; }
       }
       const date = Date.parse(g('pubDate') || g('published') || g('updated') || g('dc:date')) || 0;
-      return { title: strip(g('title')), link: clean(link), desc: strip(g('description') || g('summary')), img, time: date };
+      const full = g('content:encoded') || g('content');
+      return { title: strip(g('title')), link: clean(link), desc: strip(g('description') || g('summary')), img, time: date, full };
     }).filter((x) => x.title && x.link);
   }
 
@@ -269,14 +270,18 @@
     // 1. every section of the paper
     const sections = [];
     const seen = new Set();
-    let si = 0;
-    for (const [name, url] of paper.sections) {
-      si++;
-      say('Opening ' + paper.short + ' \u2022 ' + name + '\u2026', 2 + 18 * si / Math.max(1, paper.sections.length));
+    // every section's feed at the same time (much faster than one after another)
+    say('Opening ' + paper.short + '\u2026', 3);
+    let opened = 0;
+    const feeds = await Promise.all(paper.sections.map(async ([name, url]) => {
       const t = await host.get(url);
-      const list = t ? items(t) : [];
-      const fresh = list.filter((x) => !x.time || x.time >= since).filter((x) => { const k = x.title.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
-      if (fresh.length) sections.push({ name, stories: fresh.slice(0, 6) });
+      opened++;
+      say('Opening ' + paper.short + ' \u2022 ' + opened + ' of ' + paper.sections.length + ' sections', 3 + 15 * opened / Math.max(1, paper.sections.length));
+      return { name, list: t ? items(t) : [] };
+    }));
+    for (const f of feeds) {
+      const fresh = f.list.filter((x) => !x.time || x.time >= since).filter((x) => { const k = x.title.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+      if (fresh.length) sections.push({ name: f.name, stories: fresh.slice(0, 5) });
     }
     if (!sections.length) {
       // a paper without feeds of its own: everything it published today
@@ -291,10 +296,15 @@
 
     // 2. every article, with its photo
     let done = 0;
-    await pool(all, 4, async (st) => {
-      let real = st.link;
-      const page = await host.get(real);
-      const a = page ? article(page, real) : { paras: [], img: '', caption: '' };
+    if (all.length > 36) all.length = 36;
+    await pool(all, 8, async (st) => {
+      const real = st.link;
+      // a feed that carries the whole article: no need to open its page
+      let a = st.full && strip(st.full).length > 900 ? article('<article>' + st.full + '</article>', real) : null;
+      if (!a || a.paras.join(' ').length < 600) {
+        const page = await host.get(real);
+        a = page ? article(page, real) : { paras: [], img: '', caption: '' };
+      }
       st.paras = a.paras.length ? a.paras : (st.desc ? [st.desc] : []);
       st.free = a.paras.join(' ').length >= 500;
       st.caption = a.caption;
@@ -303,7 +313,7 @@
       done++;
       say('Reading the articles ' + done + ' of ' + all.length + '\u2026', 20 + 60 * done / all.length);
     });
-    sections.forEach((s) => { s.stories = s.stories.filter((st) => st.paras.length); });
+    sections.forEach((s) => { s.stories = s.stories.filter((st) => st.paras && st.paras.length); });
     const live = sections.filter((s) => s.stories.length);
     if (!live.length) { host.done(false, 'Could not read the articles of ' + paper.name + '.'); return; }
 

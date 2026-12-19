@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
         LinearLayout list = column();
         list.addView(menuItem("\uD83D\uDCDA  My papers", 0xFF0F766E, false, () -> closeMenu(() -> showLibrary(menuBtn))));
         list.addView(menuHead("PRINTED E-PAPER"));
-        list.addView(menuItem("\uD83C\uDDEE\uD83C\uDDF3  The Telegraph", 0xFF0F172A, TELEGRAPH.equals(paperId), () -> closeMenu(() -> choosePaper(TELEGRAPH))));
+        list.addView(menuItem("\uD83C\uDDEE\uD83C\uDDF3  The Telegraph", 0xFF0F172A, issue != null && TELEGRAPH.equals(paperId), () -> closeMenu(() -> choosePaper(TELEGRAPH))));
         String lastCc = "";
         for (int i = 0; i < catalog.length(); i++) {
             JSONObject p = catalog.optJSONObject(i);
@@ -532,7 +532,7 @@ public class MainActivity extends Activity {
             } catch (IllegalArgumentException e) {
                 color = 0xFF475569;
             }
-            list.addView(menuItem(p.optString("name"), color, id.equals(paperId), () -> closeMenu(() -> choosePaper(id))));
+            list.addView(menuItem(p.optString("name"), color, issue != null && id.equals(paperId), () -> closeMenu(() -> choosePaper(id))));
         }
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
@@ -1121,6 +1121,16 @@ public class MainActivity extends Activity {
         about.setLineSpacing(0, 1.25f);
         c.addView(about);
         pop(anchor, "Settings", c, 460);
+    }
+
+    /** Deletes one day of one paper from the tablet (to make a replica again). */
+    private void deleteDay(Epaper.Issue is) {
+        File dir = Epaper.dayDir(this, is.edition, is.day);
+        File[] k = dir.listFiles();
+        if (k != null) for (File x : k) //noinspection ResultOfMethodCallIgnored
+            x.delete();
+        //noinspection ResultOfMethodCallIgnored
+        dir.delete();
     }
 
     private static int indexOf(int[] a, int v) {

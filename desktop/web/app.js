@@ -506,12 +506,12 @@
     const group = (t) => { const g = el('div', 'dgroup', t); list.appendChild(g); };
     item('\u{1F4DA}  My papers', '#0F766E', false, () => showLibrary());
     group('PRINTED E-PAPER');
-    item('\u{1F1EE}\u{1F1F3}  The Telegraph', '#0F172A', isTelegraph(), () => choosePaper('telegraph_in'));
+    item('\u{1F1EE}\u{1F1F3}  The Telegraph', '#0F172A', isTelegraph() && total() > 0, () => choosePaper('telegraph_in'));
     let last = '';
     for (const p of S.papers) {
       if (p.id === 'telegraph_in') continue;
       if (p.cc !== last) { last = p.cc; group(flagOf(p.cc) + '  ' + p.country.toUpperCase() + '  \u2022  REPLICA'); }
-      item(p.name, p.color || '#475569', p.id === S.paper, () => choosePaper(p.id));
+      item(p.name, p.color || '#475569', p.id === S.paper && total() > 0, () => choosePaper(p.id));
     }
     const d = $('drawer');
     d.classList.remove('closing');

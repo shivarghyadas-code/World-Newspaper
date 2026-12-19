@@ -17,9 +17,22 @@
   "build": {
     "appId": "com.shivarghya.worldnewspaper.desktop",
     "productName": "World Newspaper",
-    "files": ["main.js", "preload.js", "core/**", "web/**", "icon.png", "package.json"],
-    "directories": { "output": "dist" },
-    "win": { "target": "nsis", "icon": "icon.png" },
+    "files": [
+      "main.js",
+      "preload.js",
+      "replica-preload.js",
+      "core/**",
+      "web/**",
+      "icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "icon.png"
+    },
     "nsis": {
       "oneClick": true,
       "perMachine": false,

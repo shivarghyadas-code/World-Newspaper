@@ -64,7 +64,7 @@ final class Replica {
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
         List<String[]> pages = new ArrayList<>();
-        ExecutorService net = Executors.newFixedThreadPool(4);
+        ExecutorService net = Executors.newFixedThreadPool(8);
         boolean[] over = {false};
 
         Object bridge = new Object() {
