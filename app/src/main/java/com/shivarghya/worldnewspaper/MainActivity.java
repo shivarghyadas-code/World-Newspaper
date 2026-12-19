@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
     private Prefs pr;
     private Db db;
     private FrameLayout root;
-    private int screen;          // 0 home, 1 article, 2 settings, 3 full-screen reading
+    private int screen;          // 0 home, 1 article, 2 settings, 3 full-screen reading, 6 newspaper pages
 
     private TextView statusView, setStatusView;
     private View refreshIcon;
@@ -494,6 +494,7 @@ public final class MainActivity extends Activity {
         if (screen == 2) showSettings();
         else if (screen == 3 && currentArticle != 0) showReader(currentArticle);
         else if (screen == 4) showResearch();
+        else if (screen == 6 && !pagesPaper.isEmpty()) openPaper(pagesPaper, pagesDay, -1);
         else if (screen == 5 && !finderDay.isEmpty()) showDayFinder(finderDay);
         else if (screen == 1 && currentArticle != 0) showArticle(currentArticle);
         else showHome();
@@ -503,7 +504,77 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         fitTablet();
+        if (screen == 6 && pagesView != null) pagesView.refit();
         if (pr != null && pr.theme().equals("system") && wantDark() != dark) redraw();
+    }
+
+    // ================================================================== 📰 read as newspaper (pages that turn)
+
+    private PaperPages pagesView;
+    private String pagesPaper = "", pagesDay = "";
+    private long pagesFromArticle = 0;
+
+    /** One day of one newspaper as pages: the front page first, then a page per article; tap ▶ to turn. */
+    private void openPaper(String paperId, String day, long articleId) {
+        Papers.Paper p = Papers.get(paperId);
+        if (p == null) return;
+        List<Db.News> dayItems = new ArrayList<>();
+        for (Db.News n : db.list(paperId, null, false, 3000)) if (n.day.equals(day)) dayItems.add(n);
+        dayItems = PaperPages.arrange(p, dayItems);
+        int start = -1;
+        for (int i = 0; i < dayItems.size(); i++) if (dayItems.get(i).id == articleId) start = i;
+        if (screen == 1 && articleId > 0) pagesFromArticle = currentArticle;
+        else if (screen != 6) pagesFromArticle = 0;
+        screen = 6;
+        pagesPaper = paperId;
+        pagesDay = day;
+        beginScreen();
+        pagesView = new PaperPages(this, new PaperPages.Host() {
+            @Override public void close() { leavePages(); }
+            @Override public void openArticle(long id) {
+                pagesFromArticle = 0;
+                showArticle(id);
+            }
+        }, p, day, dayItems, start, dark);
+        root.addView(pagesView, new FrameLayout.LayoutParams(-1, -1));
+        enter(pagesView);
+    }
+
+    private void leavePages() {
+        goingBack = true;
+        pagesView = null;
+        long back = pagesFromArticle;
+        pagesFromArticle = 0;
+        if (back > 0) showArticle(back);
+        else showHome();
+    }
+
+    /** ☰ or the chip: the chosen paper's latest day, or a list of the papers to choose from. */
+    private void readAsNewspaper() {
+        if (topicFilter != null && Topics.isPaper(topicFilter)) {
+            List<Db.News> l = db.list(topicFilter, null, false, 1);
+            if (l.isEmpty()) toast("No articles of " + Topics.name(topicFilter) + " saved yet.");
+            else openPaper(topicFilter, l.get(0).day, -1);
+            return;
+        }
+        List<String> ids = new ArrayList<>(), days = new ArrayList<>();
+        List<CharSequence> names = new ArrayList<>();
+        for (Papers.Paper p : Papers.ALL) {
+            List<Db.News> l = db.list(p.id, null, false, 1);
+            if (l.isEmpty()) continue;
+            ids.add(p.id);
+            days.add(l.get(0).day);
+            names.add(Papers.flag(p.country) + "  " + p.name + "   \u2022 " + Db.prettyDay(l.get(0).day));
+        }
+        if (ids.isEmpty()) {
+            toast("No newspaper saved yet. Tap \u21BB to bring in today's papers.");
+            return;
+        }
+        new GlassBuilder().setTitle("\uD83D\uDCF0 Read as newspaper")
+                .setSingleChoiceItems(names.toArray(new CharSequence[0]), -1, (d, w) -> {
+                    d.dismiss();
+                    openPaper(ids.get(w), days.get(w), -1);
+                }).show();
     }
 
     /**
@@ -593,6 +664,10 @@ public final class MainActivity extends Activity {
         }
         if (screen == 3) {
             exitReader();
+            return;
+        }
+        if (screen == 6) {
+            leavePages();
             return;
         }
         if (screen == 4) {
@@ -952,6 +1027,10 @@ public final class MainActivity extends Activity {
             buildChips();
             reload();
         });
+        if (!wordsMode && !binMode) {
+            // 📰 the newspaper itself, as pages that turn
+            chips.addView(chip("\uD83D\uDCF0 Read as newspaper", false, BAR, v -> readAsNewspaper()));
+        }
             // above the list only a small tag shows what is being shown ("🚀 Space ✕"); the rest is in the ☰ menu
         for (Object[] f : filterItems) {
             if (!(Boolean) f[1] || "All".equals(f[0])) continue;
@@ -2263,6 +2342,13 @@ public final class MainActivity extends Activity {
             actions.addView(share, weighted(8));
             actions.addView(del, weighted(8));
             col.addView(actions);
+            if (Topics.isPaper(n.topic)) {
+                Button pagesBtn = button("\uD83D\uDCF0 See it on the newspaper page", true);
+                pagesBtn.setOnClickListener(v -> openPaper(n.topic, n.day, n.id));
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+                plp.setMargins(0, dp(10), 0, 0);
+                col.addView(pagesBtn, plp);
+            }
         }
 
         TextView foot = text("Saved " + new SimpleDateFormat("d MMM yyyy, h:mm a", Locale.ENGLISH).format(new Date(n.saved))
