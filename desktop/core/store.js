@@ -7,7 +7,7 @@ const T = require('./topics');
 const DEFAULTS = {
   bengal: true, b_sports: true, b_ent: true, b_biz: true, b_crime: true,
   my_words: 'Chandrayaan, Gaganyaan, black hole', blocked_words: '', theme: 'system', story_zoom: 1, word_zoom: 1,
-  hour: 7, minute: 0, max_per_topic: 6, keep_days: 0, notify: true, start_with_windows: true,
+  hour: 7, minute: 0, max_per_topic: 40, keep_days: 30, notify: true, start_with_windows: true,
   gemini_key: '', meaning_key: '', model: '', last_day: '', last_time: 0, last_count: 0, last_note: '',
   sync_repo: 'shivarghyadas-code/World-Newspaper-Data', sync_token: '', last_sync: 0, sync_note: '', meta_dirty: false,
 };
@@ -27,7 +27,10 @@ function daysAgo(n) {
   return dayOf(d.getTime());
 }
 
-function cleanLines(title, lines) {
+function cleanLines(title, lines, topic) {
+  if (topic && T.isPaper(topic)) {        // a newspaper article: every paragraph, as printed
+    return lines.map((l) => require('./extract').clean(l)).filter((l) => l);
+  }
   return require('./extract').cleanStory(title || '', lines);     // no links, footers or other news's headlines
 }
 
@@ -45,7 +48,7 @@ class Store {
     if (!Array.isArray(this.data.dirty)) this.data.dirty = [];
     if (!this.data.shas) this.data.shas = {};
     for (const n of this.data.news) if (!n.mt) n.mt = n.saved || Date.now();
-    for (const n of this.data.news) if (Array.isArray(n.points)) n.points = cleanLines(n.title, n.points);   // no links or hashtags
+    for (const n of this.data.news) if (Array.isArray(n.points)) n.points = cleanLines(n.title, n.points, n.topic);   // no links or hashtags
     for (const w of this.data.words) {
       if (!w.uid) w.uid = crypto.randomBytes(16).toString('hex');
       if (!w.mt) w.mt = w.saved || Date.now();
@@ -206,7 +209,7 @@ class Store {
         source: o.source, link: o.link, points: o.points || [], gk: o.gk || '', star: !!o.star, ai: !!o.ai,
         checked: o.checked || '', grammar: o.grammar || '', math: o.math || '', pics: o.pics || '',
         mt: o.mt || 0, del: !!o.del || !!o.gone, gone: !!o.gone };
-      fields.points = cleanLines(fields.title, fields.points);
+      fields.points = cleanLines(fields.title, fields.points, fields.topic);
       if (!local) {
         const n = Object.assign({ id: this.data.nextId++ }, fields);
         this.data.news.push(n);

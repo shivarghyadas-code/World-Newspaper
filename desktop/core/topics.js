@@ -153,8 +153,30 @@ function classify(title, desc, fallback) {
   return bestScore >= 3 ? best : fallback;
 }
 
+// ------------------------------------------------------------------ the newspapers (World Newspaper)
+// In this app the "topic" of a saved article is the newspaper it came from (its id in papers.js).
+const P = require('./papers');
+const OLD_ALL = ALL.slice(), OLD_COLLECT = COLLECT.slice();
+ALL.length = 0; COLLECT.length = 0;
+for (const p of P.PAPERS) {
+  ALL.push(p.id); COLLECT.push(p.id);
+  NAME[p.id] = p.name; SHORT[p.id] = p.short; EMOJI[p.id] = P.flag(p.cc); COLOR[p.id] = p.color;
+}
+const isPaper = (id) => !!P.paper(id);
+const oldDefaultOn = defaultOn;
+function paperDefaultOn(id) { const p = P.paper(id); return p ? !!p.on : oldDefaultOn(id); }
+
+/** Google News list of everything one newspaper published in the last day (when its own feeds can't be read). */
+function paperSearch(p) {
+  let hl = 'en-US', gl = 'US';
+  if (p.cc === 'IN') { hl = 'en-IN'; gl = 'IN'; } else if (p.cc === 'GB') { hl = 'en-GB'; gl = 'GB'; }
+  else if (p.cc === 'AU') { hl = 'en-AU'; gl = 'AU'; } else if (p.cc === 'CA') { hl = 'en-CA'; gl = 'CA'; }
+  return 'https://news.google.com/rss/search?q=' + encodeURIComponent('site:' + p.domain + ' when:1d') + '&hl=' + hl + '&gl=' + gl + '&ceid=' + gl + ':' + hl.slice(0, 2);
+}
+
 module.exports = {
-  SPACE, SCIENCE, TECH, NATURE, INCIDENT, SPORTS, HEALTH, MINE, RESEARCH, ALL, NAME, SHORT, EMOJI, COLOR, defaultOn,
+  OLD_ALL, OLD_COLLECT, isPaper, paperSearch,
+  SPACE, SCIENCE, TECH, NATURE, INCIDENT, SPORTS, HEALTH, MINE, RESEARCH, ALL, NAME, SHORT, EMOJI, COLOR, defaultOn: paperDefaultOn,
   FILMS, BUSINESS, CRIME, KOLKATA, COLLECT, topicOn, KW_BENGAL,
   gnews, gnewsAny, myQuery, sources, hits, classify, KW_SPACE, KW_NATURE, KW_TECH, KW_HEALTH, KW_SCIENCE, KW_INCIDENT, INDIA,
 };

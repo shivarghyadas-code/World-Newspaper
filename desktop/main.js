@@ -184,7 +184,7 @@ function handlers() {
   const h = {
     init: () => ({
       // extra: films, business, crime, Kolkata — switched with the turned-round switches, not a topic_ switch
-      settings: store.settings(), topics: T.COLLECT.map((id) => ({ id, name: T.NAME[id], short: T.SHORT[id], emoji: T.EMOJI[id], color: T.COLOR[id], extra: !T.ALL.includes(id) })),
+      settings: store.settings(), topics: T.COLLECT.map((id) => { const p = require('./core/papers').paper(id); return { id, name: T.NAME[id], short: T.SHORT[id], emoji: T.EMOJI[id], color: T.COLOR[id], extra: !T.ALL.includes(id), cc: p ? p.cc : '', country: p ? new Intl.DisplayNames(['en'], { type: 'region' }).of(p.cc) : '' }; }),
       busy: fetcher.state.running, status: fetcher.state.status, version: app.getVersion(), today: today(),
     }),
     // a topic switched off keeps its stories, hidden until it is switched on again (starred ones still show)
@@ -327,8 +327,9 @@ function handlers() {
       const f = new Filter({ blockSports: sports ? false : store.get('b_sports'), blockEntertainment: sports ? false : store.get('b_ent'),
         blockBusiness: store.get('b_biz'), blockCrime: store.get('b_crime'), extraWords: store.get('blocked_words') });
       try {
-        const lines = await fetcher.reread(n, f);
-        if (lines.length < 2) return null;
+        const paper = T.isPaper(n.topic);
+        const lines = paper ? await fetcher.rereadFull(n) : await fetcher.reread(n, f);
+        if (lines.length < (paper ? 1 : 2)) return null;
         store.setStory(id, lines, '');
         changed();
         return store.one(id);

@@ -40,6 +40,7 @@ final class Db extends SQLiteOpenHelper {
         List<String> pointList() {
             List<String> out = new ArrayList<>();
             for (String p : points.split("\n")) if (!p.trim().isEmpty()) out.add(p.trim());
+            if (Topics.isPaper(topic)) return out;        // a newspaper article: every paragraph, as printed
             return Extract.cleanStory(title, out);       // no links, footers or other news's headlines
         }
     }

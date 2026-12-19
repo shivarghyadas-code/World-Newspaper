@@ -556,7 +556,7 @@
       let msg;
       if (q.trim()) msg = 'Nothing found for “' + q.trim() + '”.';
       else if (starred) msg = 'No starred news yet.\nOpen a news item and click ☆ Star to keep it here.';
-      else if (filter) msg = 'No ' + topic(filter).short + ' news saved yet.';
+      else if (filter) msg = 'No ' + topic(filter).name + ' saved yet.\n\nSwitch it on in Settings, then click \u21BB.';
       else msg = 'No news saved yet.\n\nClick ↻ at the top to collect today’s newspapers.\nAfter that it happens by itself every day.';
       list.appendChild(el('div', 'empty', msg));
       return;
@@ -581,6 +581,10 @@
     if (selected && !items.some((n) => n.id === selected)) closeArticle();
   }
 
+  /** A newspaper article shows its section ("World", "Sport"...); other stories show their source. */
+  const where = (n) => (isPaper(n.topic) && n.checked ? n.checked.split(' \u2022 ')[0] : n.source);
+  const isPaper = (id) => !!(topics.find((t) => t.id === id) || {}).cc;
+
   function card(n) {
     const t = topic(n.topic);
     const c = el('div', 'card' + (n.id === selected ? ' sel' : ''));
@@ -589,7 +593,7 @@
     const tag = el('span', 'tag', t.emoji + ' ' + t.short);
     tag.style.background = t.color;
     top.appendChild(tag);
-    top.appendChild(el('span', 'meta', (n.star ? '★ ' : '') + n.source + ' • ' + clock(n.time)));
+    top.appendChild(el('span', 'meta', (n.star ? '★ ' : '') + where(n) + ' • ' + clock(n.time)));
     c.appendChild(top);
     c.appendChild(el('div', 't', n.title));
     if (n.points.length) c.appendChild(el('div', 'p', n.points[0]));
@@ -1212,7 +1216,7 @@
     const d = new Date(n.time);
     if (n.checked) setTimeout(() => {
       const meta = a.querySelector('.meta2');
-      if (meta) meta.after(el('div', 'checked', '\u2705 Checked: ' + n.checked));
+      if (meta) meta.after(el('div', 'checked', (isPaper(n.topic) ? '\u{1F5DE}\uFE0F Section: ' : '\u2705 Checked: ') + n.checked));
     }, 0);
     a.appendChild(el('div', 'meta2', n.source + ' \u2022 ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + ' • ' + clock(n.time)));
     const picTop = el('div', 'pictop');
@@ -1222,7 +1226,7 @@
     const box = el('div', 'box story');
     const noLines = !n.points.length && !n.del;
     const lines = n.points.length ? n.points
-      : [noLines ? '\u23F3 This story has no lines saved. Getting it again from the newspaper\u2026' : 'No lines were saved for this news.'];
+      : [noLines ? '\u23F3 Getting this article from the newspaper\u2026' : 'No lines were saved for this news.'];
     if (noLines) {
       // lost its lines (e.g. deleted with an older version, then restored): read the article again
       KN.rereadStory(n.id).then((upd) => {
@@ -1231,7 +1235,8 @@
         else { const p = document.querySelector('#article .story p'); if (p) p.textContent = 'Could not read this story again from the newspaper (it may be offline). Try again later, or delete it.'; }
       });
     }
-    for (let i = 0; i < lines.length; i += 3) box.appendChild(el('p', null, lines.slice(i, i + 3).map(fix).join(' ')));
+    if (isPaper(n.topic)) for (const l of lines) box.appendChild(el('p', null, fix(l)));     // each paragraph as the paper printed it
+    else for (let i = 0; i < lines.length; i += 3) box.appendChild(el('p', null, lines.slice(i, i + 3).map(fix).join(' ')));
     box.dataset.story = '1';
     if (n.ai) {
       const ai = el('div', 'ai', '✨ Important lines picked with Gemini');
@@ -1275,7 +1280,7 @@
       await KN.star(n.id, n.star);
       star.textContent = n.star ? '★ Starred' : '☆ Star';
       const meta = document.querySelector('.card[data-id="' + n.id + '"] .meta');
-      if (meta) meta.textContent = (n.star ? '★ ' : '') + n.source + ' • ' + clock(n.time);
+      if (meta) meta.textContent = (n.star ? '★ ' : '') + where(n) + ' • ' + clock(n.time);
     };
     const copy = el('button', 'btn', 'Copy');
     copy.onclick = async () => {
@@ -1343,6 +1348,7 @@
   function fillGrammar(gbox, n) {
     gbox.textContent = '';
     if (n.del || !n.points.length) return;
+    if (isPaper(n.topic)) return;      // the newspaper's own words are shown exactly as printed
     if (n.grammar) { gbox.appendChild(el('div', 'ghead', '\u270D\uFE0F Grammar checked')); return; }
     KN.checkGrammar(n.id).then((upd) => {
       if (!upd) return;
@@ -1550,7 +1556,7 @@
       if (h) h.scrollIntoView({ block: 'start', behavior: 'smooth' });
       return;
     }
-    findDayNews(day);
+    toast('No newspaper is saved for this day. Each day\u2019s newspapers are brought in on that day.');
   }
 
   // The news of a past date: headlines with tick boxes; only the ticked ones are read and saved.
@@ -1667,20 +1673,22 @@
     lr.appendChild(look);
     s0.appendChild(lr);
 
-    // one list: each kind of news has one switch — on: saved, off: not saved
-    const s1 = section(body, 'News to save');
-    s1.appendChild(el('div', 'small', 'Switch on what you want. On: that news is saved. Off: it is not saved.'));
-    for (const t of topics) if (!t.extra) s1.appendChild(toggleRow(t.emoji + '  ' + t.name, 'topic_' + t.id));
-    s1.appendChild(toggleRow('\u{1F3D9}️  Kolkata & West Bengal incidents', 'bengal'));
-    s1.appendChild(toggleRow('\u26BD  Sports news inside the other sections', 'b_sports', { save: true }));
-    s1.appendChild(toggleRow('\u{1F3AC}  Films & celebrities', 'b_ent', { save: true }));
-    s1.appendChild(toggleRow('\u{1F4C8}  Share market, business & gadget sales', 'b_biz', { save: true }));
-    s1.appendChild(toggleRow('\u{1F694}  Crime & court cases', 'b_crime', { save: true }));
-    s1.appendChild(toggleRow('\u{1F6AB}  Politics (never saved)', 'politics', { fixed: false }));
-    s1.appendChild(el('div', 'small', 'My topics: words to follow every day, separated by commas.'));
-    s1.appendChild(textField('my_words', 'e.g. Gaganyaan, black hole, Sundarbans'));
-    s1.appendChild(el('div', 'small', 'Never save news with these words (commas):'));
-    s1.appendChild(textField('blocked_words', 'e.g. horoscope, gold rate'));
+    // the newspapers: one switch each, grouped by country — on: that paper is brought in every day
+    const s1 = section(body, 'Newspapers');
+    s1.appendChild(el('div', 'small', 'Switch on the newspapers you want. Each day the app brings in every section of each one '
+      + '(front page, national, world, business, sport, science, opinion\u2026) with the pictures, all inside the app. English newspapers only.'));
+    let lastCc = '';
+    for (const t of topics) {
+      if (t.extra || !t.cc) continue;
+      if (t.cc !== lastCc) {
+        lastCc = t.cc;
+        const ch = el('div', 'small', t.emoji + '  ' + t.country);
+        ch.style.fontWeight = '700';
+        ch.style.marginTop = '12px';
+        s1.appendChild(ch);
+      }
+      s1.appendChild(toggleRow(t.name, 'topic_' + t.id));
+    }
 
     const s3 = section(body, 'Every day');
     const tr = el('div', 'row');
@@ -1695,11 +1703,11 @@
     s3.appendChild(tr);
 
     const nr = el('div', 'row');
-    nr.appendChild(el('label', null, '\u{1F4F0}  News per topic each day'));
+    nr.appendChild(el('label', null, '\u{1F4F0}  Articles per newspaper each day'));
     const num = el('div', 'num');
     const minus = el('button', null, '−'), val = el('span', null, String(settings.max_per_topic)), plus = el('button', null, '+');
-    minus.onclick = async () => { const n = Math.max(1, settings.max_per_topic - 1); await set('max_per_topic', n); val.textContent = n; };
-    plus.onclick = async () => { const n = Math.min(15, settings.max_per_topic + 1); await set('max_per_topic', n); val.textContent = n; };
+    minus.onclick = async () => { const n = Math.max(5, settings.max_per_topic - 5); await set('max_per_topic', n); val.textContent = n; };
+    plus.onclick = async () => { const n = Math.min(200, settings.max_per_topic + 5); await set('max_per_topic', n); val.textContent = n; };
     num.append(minus, val, plus);
     nr.appendChild(num);
     s3.appendChild(nr);

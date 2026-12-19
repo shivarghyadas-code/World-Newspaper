@@ -138,6 +138,7 @@ final class PdfExport {
         for (Db.News n : all) inRange.add(n.id);
         boolean ranged = mode != WORDS_ONLY && (from != null || to != null);
         Map<String, List<Db.News>> by = new LinkedHashMap<>();
+        for (String t : Topics.ALL) by.put(t, new ArrayList<>());      // one section per newspaper
         for (String t : ORDER) by.put(t, new ArrayList<>());
         for (Db.News n : all) {
             List<Db.News> l = by.get(n.topic);

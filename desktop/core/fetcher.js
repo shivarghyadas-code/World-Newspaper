@@ -46,7 +46,7 @@ async function reread(n, filter) {
 }
 
 /** Topics whose articles may print a law or formula (not incidents or sports). */
-const mathTopic = (topic) => topic !== T.INCIDENT && topic !== T.SPORTS;
+const mathTopic = (topic) => !T.isPaper(topic) && topic !== T.INCIDENT && topic !== T.SPORTS;
 
 function addMedia(c, math, pics) {
   c.math = c.math || []; c.pics = c.pics || [];
@@ -444,7 +444,159 @@ async function run(store, onStatus) {
   }
 }
 
+// ================================================================== World Newspaper: whole newspapers
+
+const ARTICLE_MAX = 40000;
+const PAPERS = require('./papers');
+
+/**
+ * The whole article, paragraph by paragraph, as the newspaper printed it (only links, "also read" lines, ads and
+ * repeated paragraphs are taken out). Nothing is summarised.
+ */
+function fullArticle(title, paras) {
+  const out = [], seen = new Set();
+  const tk = String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  let total = 0;
+  for (const p of paras) {
+    const c = E.clean(E.repair(String(p).trim()));
+    if (!c) continue;
+    const k = c.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (k.length < 12 || seen.has(k)) continue;
+    seen.add(k);
+    if (!out.length && k === tk) continue;
+    if (total + c.length > ARTICLE_MAX) break;
+    out.push(c);
+    total += c.length;
+  }
+  return out;
+}
+
+/** Reads one newspaper article again (when it was saved without its text). */
+async function rereadFull(n) {
+  const c = { link: n.link, title: n.title, topic: n.topic, desc: '', content: '' };
+  return fullArticle(n.title, await readParas(c));
+}
+
+/** The articles in one section of a newspaper (null when the feed could not be read). */
+async function readFeed(store, p, section, url, google, maxAge, now, keys) {
+  let entries;
+  try { entries = Rss.parse((await Net.get(url, 4 << 20)).text); } catch (e) { return null; }
+  if (!entries.length) return null;
+  const out = [];
+  let idx = 0;
+  for (const e of entries) {
+    idx++;
+    let title = H.clean(e.title || '').trim();
+    if (google) { const i = title.lastIndexOf(' - '); if (i > 15) title = title.slice(0, i).trim(); }
+    if (title.length < 8 || !e.link) continue;
+    let t = e.time || (now - idx * 60000);       // no date: keep the paper's order
+    if (t > now + HOUR) t = now;
+    if (now - t > maxAge) continue;
+    const k = key(title);
+    if (!k || keys.has(k)) continue;              // the same article in two sections
+    keys.add(k);
+    const ukey = 'p:' + p.id + ':' + k;
+    if (store.has(ukey)) continue;
+    out.push({ paper: p.id, section, c: { title, link: e.link, desc: H.text(e.desc || ''), content: e.content || '', time: t, topic: p.id, source: p.name, ukey, pics: [], math: [] } });
+  }
+  return out;
+}
+
+function inTurns(lists) {
+  const out = [];
+  for (let i = 0, more = true; more; i++) {
+    more = false;
+    for (const l of lists) if (i < l.length) { out.push(l[i]); more = true; }
+  }
+  return out;
+}
+
 async function doRun(store, say) {
+  const now = Date.now();
+  const first = store.data.news.filter((n) => !n.del).length === 0;
+  const maxAge = (first ? 30 : 48) * HOUR;
+  const dayStart = startOfToday();
+  const maxPer = store.get('max_per_topic');
+  const papers = PAPERS.PAPERS.filter((p) => T.topicOn((k) => store.get(k), p.id));
+  if (!papers.length) {
+    Object.assign(store.data.settings, { last_time: now, last_count: 0, last_note: 'No newspaper is switched on. Choose newspapers in Settings.' });
+    store.save();
+    return { saved: 0, heads: [] };
+  }
+
+  // ---------------------------------------------------------- 1. every section of every newspaper
+  const allFeeds = papers.reduce((n, p) => n + Math.max(1, p.sections.length), 0);
+  let feeds = 0, failed = 0, papersRead = 0;
+  const perPaper = [];
+  for (const p of papers) {
+    if (state.cancel) break;
+    const keys = new Set(), bySection = [];
+    let ok = 0;
+    for (const [name, url] of p.sections) {
+      if (state.cancel) break;
+      feeds++;
+      say('Opening ' + p.short + ' \u2022 ' + name + '\u2026', 2 + 28 * feeds / allFeeds);
+      const got = await readFeed(store, p, name, url, false, maxAge, now, keys);
+      if (!got) { failed++; continue; }
+      ok++;
+      bySection.push(got);
+    }
+    if (!ok && !state.cancel) {
+      // the paper has no feeds of its own, or they could not be read: everything it published today
+      if (!p.sections.length) feeds++;
+      say('Opening ' + p.short + '\u2026');
+      const got = await readFeed(store, p, 'Latest', T.paperSearch(p), true, maxAge, now, keys);
+      if (got) bySection.push(got); else failed++;
+    }
+    if (bySection.length) papersRead++;
+    const mixed = inTurns(bySection);
+    const room = Math.max(0, maxPer - store.savedSince(p.id, dayStart));
+    perPaper.push(mixed.slice(0, room));
+  }
+
+  // ---------------------------------------------------------- 2. read every article, with its pictures
+  const todo = inTurns(perPaper);
+  let next = 0, done = 0, saved = 0;
+  const heads = [];
+  async function worker() {
+    while (next < todo.length && !state.cancel) {
+      const a = todo[next++];
+      try {
+        const c = a.c;
+        const lines = fullArticle(c.title, await readParas(c));
+        let note = a.section;
+        if (!lines.length) { const d = E.clean(c.desc); if (d) lines.push(d); }
+        if (lines.length) {
+          if (lines.join('').length < 500) note = a.section + ' \u2022 the newspaper gives only this part for free';
+          const ok = store.insert({
+            ukey: c.ukey, day: dayOf(c.time), time: c.time, saved: Date.now(), topic: a.paper, title: c.title,
+            source: c.source, link: c.link, points: lines, gk: '', ai: false, checked: note, grammar: '-', math: Md.NONE,
+            pics: Md.join(Md.keepPics((c.pics || []).map((x) => [x.u, x.c]), c.title, lines.join(' '))),
+          });
+          if (ok) { saved++; if (heads.length < 3) heads.push(T.EMOJI[a.paper] + ' ' + c.title); }
+        }
+      } catch (e) { /* one article that can't be read never stops the rest */ }
+      done++;
+      say('Reading articles ' + done + ' of ' + todo.length + '\u2026', 30 + 68 * done / Math.max(1, todo.length));
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  store.cleanup(store.get('keep_days'));
+
+  let note = '';
+  const worked = feeds > 0 && failed < feeds;
+  if (!worked) note = 'Could not reach the newspapers. Check the internet; it will try again.';
+  else if (failed > 0) note = papersRead + ' of ' + papers.length + ' newspapers opened (' + failed + ' sections did not answer).';
+  if (state.cancel) note = 'Stopped before finishing; it will try again.';
+  Object.assign(store.data.settings, {
+    last_day: worked && !state.cancel ? today() : store.get('last_day'),
+    last_time: Date.now(), last_count: saved, last_note: note, meta_dirty: true,
+  });
+  store.save();
+  return { saved, heads };
+}
+
+async function oldDoRun(store, say) {
   const filter = new Filter({
     blockSports: store.get('b_sports'), blockEntertainment: store.get('b_ent'),
     blockBusiness: store.get('b_biz'), blockCrime: store.get('b_crime'), extraWords: store.get('blocked_words'),
@@ -720,4 +872,4 @@ async function doRun(store, say) {
   return { saved, heads };
 }
 
-module.exports = { run, dueToday, state, reread, media, research, findDay, saveDay, forgetDay, smooth, smoothed };
+module.exports = { run, dueToday, state, reread, rereadFull, fullArticle, media, research, findDay, saveDay, forgetDay, smooth, smoothed };

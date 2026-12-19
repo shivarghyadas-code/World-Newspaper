@@ -46,11 +46,11 @@ final class Prefs {
     int minute() { return p.getInt("minute", 0); }
     void setTime(int h, int m) { p.edit().putInt("hour", h).putInt("minute", m).apply(); }
 
-    int maxPerTopic() { return p.getInt("max_per_topic", 6); }
+    int maxPerTopic() { return p.getInt("max_per_topic", 40); }
     void setMaxPerTopic(int n) { p.edit().putInt("max_per_topic", n).apply(); }
 
     /** 0 = keep forever */
-    int keepDays() { return p.getInt("keep_days", 0); }
+    int keepDays() { return p.getInt("keep_days", 30); }
     void setKeepDays(int n) { p.edit().putInt("keep_days", n).apply(); }
 
     /** Size of the word meanings: 1 = normal (0.8 to 2.5). */

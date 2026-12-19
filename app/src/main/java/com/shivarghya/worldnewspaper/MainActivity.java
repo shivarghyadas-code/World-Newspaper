@@ -502,7 +502,20 @@ public final class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
+        fitTablet();
         if (pr != null && pr.theme().equals("system") && wantDark() != dark) redraw();
+    }
+
+    /**
+     * Samsung Tab (or any wide screen): the pages stay a comfortable reading width in the middle of the screen,
+     * in portrait and in landscape, instead of stretching across the whole tablet.
+     */
+    private void fitTablet() {
+        if (root == null) return;
+        int w = getResources().getConfiguration().screenWidthDp;
+        int max = 860;
+        int side = w > max + 40 ? (w - max) / 2 : (w >= 600 ? 20 : 0);
+        root.setPadding(dp(side), 0, dp(side), 0);
     }
 
     // ================================================================== life cycle
@@ -517,6 +530,7 @@ public final class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackground(background());
         setContentView(root);
+        fitTablet();
         Fetcher.makeChannel(this);
 
         if (Build.VERSION.SDK_INT >= 33
@@ -1472,8 +1486,8 @@ public final class MainActivity extends Activity {
             empty.setVisibility(View.VISIBLE);
             if (!q.trim().isEmpty()) empty.setText("Nothing found for “" + q.trim() + "”.");
             else if (starredOnly) empty.setText("No starred news yet.\nOpen a news item and tap ☆ Star to keep it here.");
-            else if (topicFilter != null) empty.setText("No " + Topics.shortName(topicFilter) + " news saved yet.");
-            else empty.setText("No news saved yet.\n\nTap ↻ at the top to collect today's newspapers.\nAfter that it happens by itself every day.");
+            else if (topicFilter != null) empty.setText("No " + Topics.name(topicFilter) + " saved yet.\n\nSwitch it on in Settings, then tap \u21BB.");
+            else empty.setText("No newspaper saved yet.\n\nTap ↻ at the top to collect today's newspapers.\nAfter that it happens by itself every day.");
         } else {
             empty.setVisibility(View.GONE);
         }
@@ -1563,7 +1577,8 @@ public final class MainActivity extends Activity {
             cardBox.setBackground(sel ? round(0x33DC2626, 14, 0xFFDC2626) : round(CARD, 14, LINE));
             tag.setText((sel ? "\u2714 " : "") + Topics.emoji(n.topic) + " " + Topics.shortName(n.topic));
             tag.setBackground(round(Topics.color(n.topic), 10, 0));
-            meta.setText((n.star ? "★ " : "") + n.source + " • " + time(n.time));
+            String where = Topics.isPaper(n.topic) && !n.checked.isEmpty() ? n.checked.split(" \u2022 ")[0] : n.source;
+            meta.setText((n.star ? "★ " : "") + where + " • " + time(n.time));
             title.setText(n.title);
             List<String> ps = n.pointList();
             if (ps.isEmpty()) preview.setVisibility(View.GONE);
@@ -1881,10 +1896,9 @@ public final class MainActivity extends Activity {
         }
         new GlassBuilder()
                 .setTitle(Db.prettyDay(day))
-                .setMessage("No news is saved for this day.\n\nFind that day's news? You will see the headlines first and "
-                        + "choose which to save \u2014 nothing is saved unless you say so.")
-                .setPositiveButton("\uD83D\uDD0E Find that day's news", (d, w) -> showDayFinder(day))
-                .setNegativeButton("Cancel", null)
+                .setMessage("No newspaper is saved for this day.\n\nThe app brings in each day's newspapers on that day, "
+                        + "so a day before the app was installed (or a day the phone was off the internet) stays empty.")
+                .setPositiveButton("OK", null)
                 .show();
     }
 
@@ -2104,8 +2118,9 @@ public final class MainActivity extends Activity {
         col.addView(metaRow);
         makeMediaHolders();
         col.addView(picTop);
+        paperText = Topics.isPaper(n.topic);
         if (!n.checked.isEmpty()) {
-            TextView ok = text("\u2705 Checked: " + n.checked, 12.5f, TEAL, true);
+            TextView ok = text((paperText ? "\uD83D\uDDDE\uFE0F Section: " : "\u2705 Checked: ") + n.checked, 12.5f, TEAL, true);
             ok.setPadding(0, dp(4), 0, 0);
             col.addView(ok);
         }
@@ -2118,7 +2133,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
         blp.setMargins(0, dp(16), 0, 0);
         boolean noLines = n.pointList().isEmpty() && n.del == 0;
-        TextView story = text(noLines ? "\u23F3 This story has no lines saved. Getting it again from the newspaper\u2026"
+        TextView story = text(noLines ? "\u23F3 Getting this article from the newspaper\u2026"
                 : story(n.pointList()), 17, noLines ? SUB : INK, false);
         if (noLines) {
             // lost its lines (e.g. deleted with an older version, then restored): read the article again
@@ -2129,9 +2144,10 @@ public final class MainActivity extends Activity {
             }
             Filter use = f;
             new Thread(() -> {
-                List<String> lines = Fetcher.reread(n.link, n.title, n.topic, use);
+                List<String> lines = Topics.isPaper(n.topic) ? Fetcher.rereadFull(n.link, n.title, n.topic)
+                        : Fetcher.reread(n.link, n.title, n.topic, use);
                 runOnUiThread(() -> {
-                    if (lines.size() >= 2) {
+                    if (lines.size() >= (Topics.isPaper(n.topic) ? 1 : 2)) {
                         db.setStory(n.id, lines, "");
                         changed();
                         if (screen == 1 && currentArticle == n.id) showArticle(n.id);
@@ -2268,6 +2284,7 @@ public final class MainActivity extends Activity {
     private void fillGrammar(LinearLayout gbox, Db.News n) {
         gbox.removeAllViews();
         if (n.del != 0 || n.pointList().isEmpty()) return;      // in the bin, or lines still being fetched again
+        if (Topics.isPaper(n.topic)) return;      // the newspaper's own words are shown exactly as printed
         if (!n.grammar.isEmpty()) {
             gbox.addView(text("\u270D\uFE0F Grammar checked", 12.5f, TEAL, true));
             return;
@@ -2295,8 +2312,22 @@ public final class MainActivity extends Activity {
     }
 
     /** The saved lines as a short story: a new paragraph every 2 or 3 sentences. */
+    /** True while a newspaper article is shown (its paragraphs are kept as printed). */
+    private static boolean paperText = true;
+
     private static String story(List<String> lines) {
         if (lines.isEmpty()) return "No lines were saved for this news.";
+        if (paperText) {
+            // a newspaper article: each paragraph as the paper printed it, with a gap between paragraphs
+            StringBuilder pb = new StringBuilder();
+            for (String raw : lines) {
+                String l = Extract.repair(raw.trim());
+                if (l.isEmpty()) continue;
+                if (pb.length() > 0) pb.append("\n\n");
+                pb.append(l);
+            }
+            return pb.toString();
+        }
         StringBuilder sb = new StringBuilder();
         int n = 0;
         for (String raw : lines) {
@@ -3135,26 +3166,23 @@ public final class MainActivity extends Activity {
         });
         c0.addView(lookRow);
 
-        // one list: each kind of news has one switch — on: saved, off: not saved
-        LinearLayout c1 = section(col, "News to save");
-        c1.addView(small("Switch on what you want. On: that news is saved. Off: it is not saved."));
-        for (String id : Topics.ALL) {
-            c1.addView(switchRow(Topics.emoji(id) + "  " + Topics.name(id), pr.topicOn(id), true,
-                    on -> pr.setTopicOn(id, on)));
+        // the newspapers: one switch each, grouped by country — on: that paper is brought in every day
+        LinearLayout c1 = section(col, "Newspapers");
+        c1.addView(small("Switch on the newspapers you want. Each day the app brings in every section of each one "
+                + "(front page, national, world, business, sport, science, opinion\u2026) with the pictures, all inside the app. "
+                + "English newspapers only."));
+        String lastCountry = "";
+        for (Papers.Paper p : Papers.ALL) {
+            if (!p.country.equals(lastCountry)) {
+                lastCountry = p.country;
+                TextView ch = text(Papers.flag(p.country) + "  " + Papers.countryName(p.country), 13.5f, SUB, true);
+                ch.setPadding(0, dp(12), 0, dp(2));
+                c1.addView(ch);
+            }
+            c1.addView(switchRow(p.name, pr.topicOn(p.id), true, on -> pr.setTopicOn(p.id, on)));
         }
-        c1.addView(switchRow("🏙️  Kolkata & West Bengal incidents", pr.bengal(), true, pr::setBengal));
-        // these are kept as "block it", so the switch is turned round: on = save
-        c1.addView(switchRow("\u26BD  Sports news inside the other sections", !pr.blockSports(), true, on -> pr.setBlock("b_sports", !on)));
-        c1.addView(switchRow("🎬  Films & celebrities", !pr.blockEntertainment(), true, on -> pr.setBlock("b_ent", !on)));
-        c1.addView(switchRow("📈  Share market, business & gadget sales", !pr.blockBusiness(), true, on -> pr.setBlock("b_biz", !on)));
-        c1.addView(switchRow("🚔  Crime & court cases", !pr.blockCrime(), true, on -> pr.setBlock("b_crime", !on)));
-        c1.addView(switchRow("🚫  Politics (never saved)", false, false, on -> { }));
-        c1.addView(small("My topics: words to follow every day, separated by commas."));
-        myWordsEdit = edit(pr.myWords(), "e.g. Gaganyaan, black hole, Sundarbans", false);
-        c1.addView(myWordsEdit);
-        c1.addView(small("Never save news with these words (commas):"));
-        blockedEdit = edit(pr.blockedWords(), "e.g. horoscope, gold rate", false);
-        c1.addView(blockedEdit);
+        myWordsEdit = edit(pr.myWords(), "", false);
+        blockedEdit = edit(pr.blockedWords(), "", false);
 
         // timing
         LinearLayout c3 = section(col, "Every day");
@@ -3169,18 +3197,18 @@ public final class MainActivity extends Activity {
         LinearLayout perRow = new LinearLayout(this);
         perRow.setGravity(Gravity.CENTER_VERTICAL);
         perRow.setPadding(0, dp(8), 0, dp(8));
-        TextView perLabel = text("📰  News per topic each day", 15, INK, false);
+        TextView perLabel = text("📰  Articles per newspaper each day", 15, INK, false);
         TextView perNum = text(String.valueOf(pr.maxPerTopic()), 17, PRIMARY, true);
         perNum.setGravity(Gravity.CENTER);
         TextView minus = roundBtn("−");
         TextView plus = roundBtn("+");
         minus.setOnClickListener(v -> {
-            int n = Math.max(1, pr.maxPerTopic() - 1);
+            int n = Math.max(5, pr.maxPerTopic() - 5);
             pr.setMaxPerTopic(n);
             perNum.setText(String.valueOf(n));
         });
         plus.setOnClickListener(v -> {
-            int n = Math.min(15, pr.maxPerTopic() + 1);
+            int n = Math.min(200, pr.maxPerTopic() + 5);
             pr.setMaxPerTopic(n);
             perNum.setText(String.valueOf(n));
         });

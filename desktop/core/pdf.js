@@ -30,7 +30,7 @@ function storiesFor(store, mode, opts = {}) {
  */
 function html(store, mode = 'all', opts = {}) {
   const all = storiesFor(store, mode, opts);
-  const by = new Map(ORDER.map((t) => [t, []]));
+  const by = new Map(T.ALL.concat(ORDER).map((t) => [t, []]));      // one section per newspaper first
   for (const n of all) { if (!by.has(n.topic)) by.set(n.topic, []); by.get(n.topic).push(n); }
   const ids = new Set(all.map((n) => n.id));
   const ranged = mode !== 'words' && (opts.from || opts.to);

@@ -63,7 +63,7 @@ final class Fetcher {
 
     /** Topics whose articles may print a law or formula (not incidents or sports). */
     static boolean mathTopic(String topic) {
-        return !Topics.INCIDENT.equals(topic) && !Topics.SPORTS.equals(topic);
+        return !Topics.isPaper(topic) && !Topics.INCIDENT.equals(topic) && !Topics.SPORTS.equals(topic);
     }
 
     private static void collectMedia(Cand c, String html, String base) {
@@ -129,7 +129,247 @@ final class Fetcher {
         return nowMin >= pr.hour() * 60 + pr.minute();
     }
 
+    // ================================================================== World Newspaper: whole newspapers
+
+    /** One article of a newspaper, before it is read and saved. */
+    private static final class Art {
+        Cand c;
+        String paper, section;
+    }
+
+    /** How long one article may be (characters): enough for a long newspaper article. */
+    static final int ARTICLE_MAX = 40000;
+
+    /**
+     * The whole article, paragraph by paragraph, as the newspaper printed it (only links, "also read" lines, ads and
+     * repeated paragraphs are taken out). Nothing is summarised.
+     */
+    static List<String> fullArticle(String title, List<String> paras) {
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        int total = 0;
+        for (String p : paras) {
+            String c = Extract.clean(Extract.repair(p.trim()));
+            if (c.isEmpty()) continue;
+            String k = c.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "");
+            if (k.length() < 12 || !seen.add(k)) continue;
+            if (out.isEmpty() && k.equals(title.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "") + "")) continue;
+            if (total + c.length() > ARTICLE_MAX) break;
+            out.add(c);
+            total += c.length();
+        }
+        return out;
+    }
+
+    /** Reads one newspaper article again (when it was saved without its text). */
+    static List<String> rereadFull(String link, String title, String topic) {
+        Cand c = new Cand();
+        c.link = link;
+        c.title = title;
+        c.topic = topic;
+        return fullArticle(title, readParas(c));
+    }
+
+    /** Google News titles end in " - Publisher": the newspaper's own headline is the part before it. */
+    private static String paperTitle(String t, Papers.Paper p) {
+        int i = t.lastIndexOf(" - ");
+        if (i > 15) t = t.substring(0, i).trim();
+        return t;
+    }
+
     private static int doRun(Context ctx) {
+        Prefs pr = new Prefs(ctx);
+        Db db = Db.get(ctx);
+        long now = System.currentTimeMillis();
+        boolean first = db.countAll() == 0;
+        long maxAge = (first ? 30 : 48) * HOUR;
+        long dayStart = startOfToday();
+
+        List<Papers.Paper> papers = new ArrayList<>();
+        for (Papers.Paper p : Papers.ALL) if (pr.topicOn(p.id)) papers.add(p);
+        if (papers.isEmpty()) {
+            pr.setLast(pr.lastDay(), now, 0, "No newspaper is switched on. Choose newspapers in Settings.");
+            return 0;
+        }
+
+        // ---------------------------------------------------------- 1. every section of every newspaper
+        int allFeeds = 0;
+        for (Papers.Paper p : papers) allFeeds += Math.max(1, p.sections.length);
+        int feeds = 0, failed = 0, papersRead = 0;
+        List<List<Art>> perPaper = new ArrayList<>();
+        for (Papers.Paper p : papers) {
+            if (cancel) break;
+            Set<String> keys = new HashSet<>();
+            // one list per section, then taken in turns, so every section of the paper is in the day's paper
+            List<List<Art>> bySection = new ArrayList<>();
+            int ok = 0;
+            for (String[] sec : p.sections) {
+                if (cancel) break;
+                feeds++;
+                status = "Opening " + p.shortName + " \u2022 " + sec[0] + "\u2026";
+                progress = 2 + 28 * feeds / Math.max(1, allFeeds);
+                List<Art> got = readFeed(p, sec[0], sec[1], false, maxAge, now, keys, db);
+                if (got == null) { failed++; continue; }
+                ok++;
+                bySection.add(got);
+            }
+            if (ok == 0 && !cancel) {
+                // the paper has no feeds of its own, or they could not be read: everything it published today
+                if (p.sections.length == 0) feeds++;
+                status = "Opening " + p.shortName + "\u2026";
+                List<Art> got = readFeed(p, "Latest", Topics.paperSearch(p), true, maxAge, now, keys, db);
+                if (got != null) bySection.add(got);
+                else failed++;
+            }
+            if (!bySection.isEmpty()) papersRead++;
+            List<Art> mixed = new ArrayList<>();
+            boolean more = true;
+            for (int i = 0; more; i++) {
+                more = false;
+                for (List<Art> s : bySection) {
+                    if (i < s.size()) {
+                        mixed.add(s.get(i));
+                        more = true;
+                    }
+                }
+            }
+            int room = Math.max(0, pr.maxPerTopic() - db.savedSince(p.id, dayStart));
+            perPaper.add(mixed.size() > room ? new ArrayList<>(mixed.subList(0, room)) : mixed);
+        }
+
+        // ---------------------------------------------------------- 2. read every article, with its pictures
+        List<Art> todo = new ArrayList<>();
+        boolean more = true;
+        for (int i = 0; more; i++) {          // the papers in turns, so each paper's first pages come first
+            more = false;
+            for (List<Art> l : perPaper) {
+                if (i < l.size()) {
+                    todo.add(l.get(i));
+                    more = true;
+                }
+            }
+        }
+        AtomicInteger done = new AtomicInteger(), saved = new AtomicInteger();
+        List<String> heads = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        int total = Math.max(1, todo.size());
+        for (Art a : todo) {
+            pool.execute(() -> {
+                if (cancel) return;
+                try {
+                    Cand c = a.c;
+                    List<String> paras = readParas(c);
+                    List<String> lines = fullArticle(c.title, paras);
+                    String note = a.section;
+                    if (lines.isEmpty()) {
+                        String d = Extract.clean(c.desc);
+                        if (!d.isEmpty()) lines.add(d);
+                    }
+                    if (!lines.isEmpty()) {
+                        int len = 0;
+                        for (String l : lines) len += l.length();
+                        if (len < 500) note = a.section + " \u2022 the newspaper gives only this part for free";
+                        Db.News n = new Db.News();
+                        n.ukey = c.ukey;
+                        n.day = Db.dayOf(c.time);
+                        n.time = c.time;
+                        n.saved = System.currentTimeMillis();
+                        n.topic = a.paper;
+                        n.title = c.title;
+                        n.source = c.source;
+                        n.link = c.link;
+                        n.points = String.join("\n", lines);
+                        n.checked = note;
+                        n.grammar = "-";
+                        n.math = Media.NONE;
+                        n.pics = Media.join(Media.keepPics(c.pics, c.title, String.join(" ", lines)));
+                        boolean in;
+                        synchronized (db) {
+                            in = db.insert(n);
+                        }
+                        if (in) {
+                            saved.incrementAndGet();
+                            if (heads.size() < 3) heads.add(Topics.emoji(a.paper) + " " + c.title);
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // one article that can't be read never stops the rest
+                }
+                int d = done.incrementAndGet();
+                status = "Reading articles " + d + " of " + todo.size() + "\u2026";
+                progress = 30 + 68 * d / total;
+            });
+        }
+        pool.shutdown();
+        try {
+            pool.awaitTermination(40, TimeUnit.MINUTES);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        progress = 99;
+        db.cleanup(pr.keepDays());
+        if (!cancel) {
+            try {
+                Meanings.fillNow(ctx, null);
+            } catch (RuntimeException ignored) {
+                // tried again later
+            }
+        }
+
+        String note = "";
+        boolean worked = feeds > 0 && failed < feeds;
+        if (!worked) note = "Could not reach the newspapers. Check the internet; it will try again.";
+        else if (failed > 0) note = papersRead + " of " + papers.size() + " newspapers opened (" + failed + " sections did not answer).";
+        if (cancel) note = "Stopped before finishing; it will try again.";
+        String day = worked && !cancel ? Db.today() : pr.lastDay();
+        pr.setLast(day, System.currentTimeMillis(), saved.get(), note);
+        pr.setMetaDirty(true);      // tell the other device that the papers were collected
+        if (saved.get() > 0 && pr.notifyOn()) notifyDone(ctx, saved.get(), heads);
+        return saved.get();
+    }
+
+    /** The articles in one section of a newspaper (null when the feed could not be read). */
+    private static List<Art> readFeed(Papers.Paper p, String section, String url, boolean google, long maxAge, long now,
+                                      Set<String> keys, Db db) {
+        List<Rss.Entry> entries;
+        try {
+            entries = Rss.parse(Net.get(url, 4 << 20).text);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        if (entries.isEmpty()) return null;
+        List<Art> out = new ArrayList<>();
+        int idx = 0;
+        for (Rss.Entry e : entries) {
+            idx++;
+            String title = Html.clean(google ? paperTitle(e.title, p) : e.title).trim();
+            if (title.length() < 8 || e.link.isEmpty()) continue;
+            long t = e.time > 0 ? e.time : now - idx * 60_000L;     // no date: keep the paper's order
+            if (t > now + HOUR) t = now;
+            if (now - t > maxAge) continue;
+            String k = key(title);
+            if (k.isEmpty() || !keys.add(k)) continue;              // the same article in two sections
+            String ukey = "p:" + p.id + ":" + k;
+            if (db.has(ukey)) continue;
+            Cand c = new Cand();
+            c.title = title;
+            c.link = e.link;
+            c.desc = Html.text(e.desc);
+            c.content = e.content;
+            c.time = t;
+            c.topic = p.id;
+            c.source = p.name;
+            c.ukey = ukey;
+            Art a = new Art();
+            a.c = c;
+            a.paper = p.id;
+            a.section = section;
+            out.add(a);
+        }
+        return out;
+    }
+
+    private static int oldDoRun(Context ctx) {
         Prefs pr = new Prefs(ctx);
         Db db = Db.get(ctx);
         Filter filter = pr.filter();

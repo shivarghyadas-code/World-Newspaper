@@ -27,14 +27,67 @@ final class Topics {
     static final String CRIME = "crime";
     static final String KOLKATA = "kolkata";
 
-    static final String[] ALL = {SPACE, SCIENCE, TECH, NATURE, INCIDENT, SPORTS, HEALTH, MINE};
+    // ------------------------------------------------------------------ the newspapers (World Newspaper)
+    // In this app the "topic" of a saved article is the newspaper it came from (its id in Papers).
+
+    /** Every newspaper, in the order shown in the ☰ menu and in Settings. */
+    static final String[] ALL = Papers.ids();
+    static final String[] COLLECT = ALL;
+
+    static boolean isPaper(String id) {
+        return Papers.get(id) != null;
+    }
+
+    static String name(String id) {
+        Papers.Paper p = Papers.get(id);
+        return p != null ? p.name : oldName(id);
+    }
+
+    static String shortName(String id) {
+        Papers.Paper p = Papers.get(id);
+        return p != null ? p.shortName : oldShortName(id);
+    }
+
+    static String emoji(String id) {
+        Papers.Paper p = Papers.get(id);
+        return p != null ? Papers.flag(p.country) : oldEmoji(id);
+    }
+
+    static int color(String id) {
+        Papers.Paper p = Papers.get(id);
+        return p != null ? p.color : oldColor(id);
+    }
+
+    static boolean defaultOn(String id) {
+        Papers.Paper p = Papers.get(id);
+        return p != null ? p.on : oldDefaultOn(id);
+    }
+
+    /** Google News list of everything one newspaper published in the last day (used when its own feeds can't be read). */
+    static String paperSearch(Papers.Paper p) {
+        String hl = "en-US", gl = "US";
+        if ("IN".equals(p.country)) { hl = "en-IN"; gl = "IN"; }
+        else if ("GB".equals(p.country)) { hl = "en-GB"; gl = "GB"; }
+        else if ("AU".equals(p.country)) { hl = "en-AU"; gl = "AU"; }
+        else if ("CA".equals(p.country)) { hl = "en-CA"; gl = "CA"; }
+        try {
+            return "https://news.google.com/rss/search?q=" + URLEncoder.encode("site:" + p.domain + " when:1d", "UTF-8")
+                    + "&hl=" + hl + "&gl=" + gl + "&ceid=" + gl + ":" + hl.substring(0, 2);
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // ------------------------------------------------------------------ the old Knowledge News topics (kept for 🔎 Research)
+
+    static final String[] OLD_ALL = {SPACE, SCIENCE, TECH, NATURE, INCIDENT, SPORTS, HEALTH, MINE};
     /** Every topic that can be collected and shown in the ☰ menu (when its switch is on). */
-    static final String[] COLLECT = {SPACE, SCIENCE, TECH, NATURE, INCIDENT, KOLKATA, SPORTS, HEALTH, FILMS, BUSINESS, CRIME, MINE};
+    static final String[] OLD_COLLECT = {SPACE, SCIENCE, TECH, NATURE, INCIDENT, KOLKATA, SPORTS, HEALTH, FILMS, BUSINESS, CRIME, MINE};
 
     /** Kolkata and West Bengal places, for filing local stories under the Kolkata topic. */
     static final Pattern KW_BENGAL = Pattern.compile("(?i)\\b(kolkata|calcutta|west bengal|bengal's|howrah|hooghly|sealdah|salt lake|bidhannagar|new town|durgapur|asansol|siliguri|darjeeling|kalimpong|jalpaiguri|cooch behar|malda|murshidabad|nadia|krishnanagar|burdwan|bardhaman|bankura|purulia|midnapore|medinipur|digha|haldia|sundarbans|barrackpore|dum dum|kharagpur|bolpur|santiniketan)\\b");
 
-    static String name(String id) {
+    static String oldName(String id) {
         switch (id) {
             case SPACE: return "Space & ISRO/NASA";
             case SCIENCE: return "Science & discoveries";
@@ -53,7 +106,7 @@ final class Topics {
         }
     }
 
-    static String shortName(String id) {
+    static String oldShortName(String id) {
         switch (id) {
             case SPACE: return "Space";
             case SCIENCE: return "Science";
@@ -72,7 +125,7 @@ final class Topics {
         }
     }
 
-    static String emoji(String id) {
+    static String oldEmoji(String id) {
         switch (id) {
             case SPACE: return "🚀";      // rocket
             case SCIENCE: return "🔬";    // microscope
@@ -91,7 +144,7 @@ final class Topics {
         }
     }
 
-    static int color(String id) {
+    static int oldColor(String id) {
         switch (id) {
             case SPACE: return 0xFF4F46E5;
             case SCIENCE: return 0xFF0284C7;
@@ -110,7 +163,7 @@ final class Topics {
         }
     }
 
-    static boolean defaultOn(String id) {
+    static boolean oldDefaultOn(String id) {
         return !HEALTH.equals(id);
     }
 
