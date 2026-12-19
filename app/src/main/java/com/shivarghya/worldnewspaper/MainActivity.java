@@ -133,10 +133,13 @@ public class MainActivity extends Activity {
         titles.addView(title);
         titles.addView(sub);
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(glyphButton("\uD83D\uDCF0", "Newspapers", v -> pickPaper()));
-        bar.addView(glyphButton("\u2630", "Sections", v -> showSections()));
-        bar.addView(imgButton(R.drawable.ic_btn_calendar, "Choose a date", v -> pickDate()));
-        bar.addView(imgButton(R.drawable.ic_btn_settings, "Settings", v -> showSettings()));
+        menuBtn = glyphButton("\u2630", "Menu: newspapers", this::openMenu);
+        bar.addView(menuBtn, 0);
+        bar.setPadding(dp(4), dp(6), dp(6), dp(6));
+        bar.addView(glyphButton("\uD83D\uDCDA", "My papers", this::showLibrary));
+        bar.addView(glyphButton("\uD83D\uDCD1", "Sections", this::showSections));
+        bar.addView(imgButton(R.drawable.ic_btn_calendar, "Choose a date", this::pickDate));
+        bar.addView(imgButton(R.drawable.ic_btn_settings, "Settings", this::showSettings));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
         blp.setMargins(dp(10), dp(8), dp(10), dp(4));
         col.addView(bar, blp);
@@ -285,6 +288,465 @@ public class MainActivity extends Activity {
         return cc == null || cc.isEmpty() ? "" : new Locale("", cc).getDisplayCountry(Locale.ENGLISH);
     }
 
+    // ================================================================== glass pop-ups that pour out like the macOS Genie
+
+    private FrameLayout popLayer;
+    private View popCard;
+    private float[] popFrom;
+
+    /** Where a button is on the screen (its middle, in the root's coordinates): pop-ups pour out of it and back in. */
+    private float[] centreOf(View anchor) {
+        if (anchor == null) return new float[]{root.getWidth() / 2f, dp(40)};
+        int[] a = new int[2], r = new int[2];
+        anchor.getLocationInWindow(a);
+        root.getLocationInWindow(r);
+        return new float[]{a[0] - r[0] + anchor.getWidth() / 2f, a[1] - r[1] + anchor.getHeight() / 2f};
+    }
+
+    /** A glass card with a title and ✕ that pours out of the button that was tapped. */
+    private void pop(View anchor, String heading, View body, int maxWidthDp) {
+        if (popLayer != null) { removePopNow(); }
+        popFrom = centreOf(anchor);
+        FrameLayout layer = new FrameLayout(this);
+        layer.setBackgroundColor(dark ? 0x66000000 : 0x44000000);
+        layer.setClickable(true);
+        layer.setOnClickListener(v -> closePop(null));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setClickable(true);
+        card.setBackground(round(dark ? 0xF21F1E1B : 0xF7FBF7EC, 26));
+        card.setElevation(dp(16));
+        card.setPadding(dp(6), dp(6), dp(6), dp(12));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(14), dp(6), dp(4), dp(4));
+        TextView t = text(heading, 19, INK, true);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView x = text("\u2715", 17, SUB2, false);
+        x.setGravity(Gravity.CENTER);
+        x.setOnClickListener(v -> closePop(null));
+        head.addView(x, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        card.addView(head);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(body);
+        card.addView(sv, new LinearLayout.LayoutParams(-1, -2));
+        int w = Math.min(root.getWidth() - dp(24), dp(maxWidthDp));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        lp.topMargin = dp(62);
+        lp.bottomMargin = dp(24);
+        layer.addView(card, lp);
+        // the card is never taller than the screen
+        card.addOnLayoutChangeListener((v, l, tp, r, b, ol, ot, or, ob) -> {
+            int max = root.getHeight() - dp(62) - dp(24);
+            if (b - tp > max) {
+                LinearLayout.LayoutParams sl = (LinearLayout.LayoutParams) sv.getLayoutParams();
+                if (sl.height != max - head.getHeight() - dp(18)) {
+                    sl.height = max - head.getHeight() - dp(18);
+                    sv.setLayoutParams(sl);
+                }
+            }
+        });
+        root.addView(layer, new FrameLayout.LayoutParams(-1, -1));
+        popLayer = layer;
+        popCard = card;
+        layer.setAlpha(0f);
+        layer.animate().alpha(1f).setDuration(Motion.ms(220)).start();
+        Genie.open(layer, card, popFrom[0], popFrom[1], null);
+    }
+
+    /** The card pours back into its button; then {@code after} runs. */
+    private void closePop(Runnable after) {
+        if (popLayer == null) {
+            if (after != null) after.run();
+            return;
+        }
+        FrameLayout layer = popLayer;
+        View card = popCard;
+        float[] to = popFrom;
+        popLayer = null;
+        popCard = null;
+        layer.setClickable(false);
+        layer.animate().alpha(0f).setStartDelay(Motion.ms(260)).setDuration(Motion.ms(240)).start();
+        Genie.close(layer, card, to[0], to[1], () -> {
+            root.removeView(layer);
+            if (after != null) after.run();
+        });
+    }
+
+    private void removePopNow() {
+        if (popLayer != null) root.removeView(popLayer);
+        popLayer = null;
+        popCard = null;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (drawerLayer != null) {
+            closeMenu(null);
+            return;
+        }
+        if (popLayer != null) {
+            closePop(null);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /** One line in a pop-up: a label on the left, a note on the right. */
+    private View popRow(String label, String note, boolean on, Runnable tap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080),
+                on ? round(dark ? 0x22FFFFFF : 0x14000000, 14) : null, round(0xFFFFFFFF, 14)));
+        TextView l = text(label, 15.5f, INK, on);
+        row.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
+        if (note != null && !note.isEmpty()) {
+            TextView n = text(note, 13, SUB2, false);
+            n.setPadding(dp(10), 0, 0, 0);
+            row.addView(n);
+        }
+        if (tap != null) row.setOnClickListener(v -> tap.run());
+        return row;
+    }
+
+    private LinearLayout column() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(4), 0, dp(4), 0);
+        return c;
+    }
+
+    private interface Pick { void picked(int which); }
+
+    /** A pop-up list to choose one from; it pours back into its button before the choice is used. */
+    private void popChoice(View anchor, String heading, String[] names, int selected, Pick pick) {
+        LinearLayout c = column();
+        for (int i = 0; i < names.length; i++) {
+            int k = i;
+            c.addView(popRow(names[i], i == selected ? "\u2713" : "", i == selected, () -> closePop(() -> pick.picked(k))));
+        }
+        pop(anchor, heading, c, 460);
+    }
+
+    private void popConfirm(View anchor, String message, String yes, Runnable ok) {
+        LinearLayout c = column();
+        TextView m = text(message, 15, INK, false);
+        m.setPadding(dp(16), dp(4), dp(16), dp(14));
+        m.setLineSpacing(0, 1.25f);
+        c.addView(m);
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(dp(12), 0, dp(12), 0);
+        TextView no = pill("Cancel", false);
+        no.setOnClickListener(v -> closePop(null));
+        TextView go = pill(yes, true);
+        go.setOnClickListener(v -> closePop(ok));
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, dp(46), 1);
+        a.setMargins(dp(4), 0, dp(4), 0);
+        btns.addView(no, a);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, dp(46), 1);
+        b.setMargins(dp(4), 0, dp(4), 0);
+        btns.addView(go, b);
+        c.addView(btns);
+        pop(anchor, "World Newspaper", c, 420);
+    }
+
+    private TextView pill(String s, boolean filled) {
+        TextView t = text(s, 15, filled ? 0xFFFFFFFF : INK, true);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF),
+                round(filled ? 0xFF1E3A8A : (dark ? 0x22FFFFFF : 0x14000000), 16), null));
+        return t;
+    }
+
+    // ================================================================== ☰ the menu (slides in from the left, like Knowledge News)
+
+    private FrameLayout drawerLayer;
+    private View menuBtn;
+
+    private void openMenu(View anchor) {
+        if (drawerLayer != null) return;
+        FrameLayout layer = new FrameLayout(this);
+        layer.setBackgroundColor(dark ? 0x77000000 : 0x55000000);
+        layer.setClickable(true);
+        layer.setOnClickListener(v -> closeMenu(null));
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setClickable(true);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(dark ? 0xF51C1B19 : 0xF7FBF7EC);
+        float r = dp(26);
+        g.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
+        panel.setBackground(g);
+        panel.setElevation(dp(18));
+        panel.setPadding(dp(8), dp(18), dp(8), dp(12));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(12), 0, 0, dp(8));
+        TextView t = text("World Newspaper", 21, INK, true);
+        t.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView x = text("\u2715", 17, SUB2, false);
+        x.setGravity(Gravity.CENTER);
+        x.setOnClickListener(v -> closeMenu(null));
+        head.addView(x, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        panel.addView(head);
+
+        LinearLayout list = column();
+        list.addView(menuItem("\uD83D\uDCDA  My papers", 0xFF0F766E, false, () -> closeMenu(() -> showLibrary(menuBtn))));
+        list.addView(menuHead("PRINTED E-PAPER"));
+        list.addView(menuItem("\uD83C\uDDEE\uD83C\uDDF3  The Telegraph", 0xFF0F172A, TELEGRAPH.equals(paperId), () -> closeMenu(() -> choosePaper(TELEGRAPH))));
+        String lastCc = "";
+        for (int i = 0; i < catalog.length(); i++) {
+            JSONObject p = catalog.optJSONObject(i);
+            if (p == null || TELEGRAPH.equals(p.optString("id"))) continue;
+            String cc = p.optString("cc");
+            if (!cc.equals(lastCc)) {
+                lastCc = cc;
+                list.addView(menuHead(flag(cc) + "  " + Papers_countryName(cc).toUpperCase(Locale.ENGLISH) + "  \u2022  REPLICA"));
+            }
+            String id = p.optString("id");
+            int color;
+            try {
+                color = android.graphics.Color.parseColor(p.optString("color", "#475569"));
+            } catch (IllegalArgumentException e) {
+                color = 0xFF475569;
+            }
+            list.addView(menuItem(p.optString("name"), color, id.equals(paperId), () -> closeMenu(() -> choosePaper(id))));
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(list);
+        panel.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        int w = Math.min(Math.round(root.getWidth() * 0.86f), dp(360));
+        layer.addView(panel, new FrameLayout.LayoutParams(w, -1, Gravity.START));
+        root.addView(layer, new FrameLayout.LayoutParams(-1, -1));
+        drawerLayer = layer;
+        // slides in, and the items glide in after it one by one
+        layer.setAlpha(0f);
+        layer.animate().alpha(1f).setDuration(Motion.ms(200)).start();
+        panel.setTranslationX(-w);
+        panel.animate().translationX(0).setDuration(Motion.ms(300)).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        for (int i = 0; i < Math.min(list.getChildCount(), 18); i++) {
+            View v = list.getChildAt(i);
+            v.setAlpha(0f);
+            v.setTranslationX(-dp(40));
+            v.animate().alpha(1f).translationX(0).setStartDelay(Motion.ms(120 + 22L * i)).setDuration(Motion.ms(260)).start();
+        }
+        // the open paper is in view
+        sv.post(() -> {
+            for (int i = 0; i < list.getChildCount(); i++) {
+                View v = list.getChildAt(i);
+                if (Boolean.TRUE.equals(v.getTag())) { sv.scrollTo(0, Math.max(0, v.getTop() - sv.getHeight() / 3)); break; }
+            }
+        });
+    }
+
+    private void closeMenu(Runnable after) {
+        FrameLayout layer = drawerLayer;
+        if (layer == null) {
+            if (after != null) after.run();
+            return;
+        }
+        drawerLayer = null;
+        View panel = layer.getChildAt(0);
+        layer.animate().alpha(0f).setDuration(Motion.ms(220)).start();
+        panel.animate().translationX(-panel.getWidth()).setDuration(Motion.ms(240)).withEndAction(() -> {
+            root.removeView(layer);
+            if (after != null) after.run();
+        }).start();
+    }
+
+    private TextView menuHead(String s) {
+        TextView h = text(s, 11.5f, SUB2, true);
+        h.setLetterSpacing(0.06f);
+        h.setPadding(dp(14), dp(16), dp(14), dp(6));
+        return h;
+    }
+
+    /** A menu entry: a coloured mark, the paper's name; the open paper is filled with its colour. */
+    private View menuItem(String label, int color, boolean on, Runnable tap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setTag(on);
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(on ? 0xFFFFFFFF : color);
+        dot.setBackground(d);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dl.setMargins(0, 0, dp(12), 0);
+        row.addView(dot, dl);
+        TextView l = text(label, 15.5f, on ? 0xFFFFFFFF : INK, on);
+        row.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080),
+                on ? round((color & 0x00FFFFFF) | 0xE6000000, 16) : null, round(0xFFFFFFFF, 16)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(1), 0, dp(1));
+        row.setLayoutParams(lp);
+        row.setOnClickListener(v -> tap.run());
+        return row;
+    }
+
+
+    // ================================================================== 📰 the newspapers
+
+    /** 📰 Every newspaper: The Telegraph (its printed e-paper) first, then the replicas, grouped by country. */
+    private void pickPaper(View anchor) {
+        LinearLayout c = column();
+        c.addView(popRow("\uD83C\uDDEE\uD83C\uDDF3  The Telegraph", "printed e-paper", TELEGRAPH.equals(paperId), () -> closePop(() -> choosePaper(TELEGRAPH))));
+        String lastCc = "";
+        for (int i = 0; i < catalog.length(); i++) {
+            JSONObject p = catalog.optJSONObject(i);
+            if (p == null || TELEGRAPH.equals(p.optString("id"))) continue;
+            String cc = p.optString("cc");
+            if (!cc.equals(lastCc)) {
+                lastCc = cc;
+                TextView h = text(flag(cc) + "  " + Papers_countryName(cc).toUpperCase(Locale.ENGLISH), 12, SUB2, true);
+                h.setPadding(dp(16), dp(14), dp(16), dp(4));
+                c.addView(h);
+            }
+            String id = p.optString("id");
+            c.addView(popRow(p.optString("name"), "replica", id.equals(paperId), () -> closePop(() -> choosePaper(id))));
+        }
+        pop(anchor, "Newspapers", c, 480);
+    }
+
+    private void choosePaper(String id) {
+        paperId = id;
+        pr.edit().putString("paper", paperId).apply();
+        edition = currentEdition();
+        title.setText(paperName());
+        mem.evictAll();
+        open(null);
+    }
+
+    // ================================================================== 📚 my papers: every paper kept on the tablet
+
+    private void showLibrary(View anchor) {
+        File rootDir = new File(getFilesDir(), "paper");
+        List<String[]> shelf = new ArrayList<>();      // {editionId, day}
+        File[] eds = rootDir.listFiles();
+        if (eds != null) {
+            for (File ed : eds) {
+                File[] days = ed.listFiles();
+                if (days == null) continue;
+                for (File d : days) if (new File(d, "pages.txt").exists()) shelf.add(new String[]{ed.getName(), d.getName()});
+            }
+        }
+        shelf.sort((a, b) -> b[1].compareTo(a[1]) != 0 ? b[1].compareTo(a[1]) : a[0].compareTo(b[0]));
+        LinearLayout c = column();
+        if (shelf.isEmpty()) {
+            TextView none = text("No papers are kept on the tablet yet.\n\nOpen a newspaper and it is kept here.", 15, SUB2, false);
+            none.setPadding(dp(16), dp(10), dp(16), dp(16));
+            c.addView(none);
+            pop(anchor, "\uD83D\uDCDA My papers", c, 460);
+            return;
+        }
+        int cardW = Math.min(root.getWidth() - dp(24), dp(900));
+        int per = Math.max(2, (cardW - dp(20)) / dp(170));
+        int coverW = (cardW - dp(20)) / per - dp(12);
+        String lastDay = "";
+        LinearLayout row = null;
+        int inRow = 0;
+        for (String[] s : shelf) {
+            if (!s[1].equals(lastDay)) {
+                lastDay = s[1];
+                TextView h = text(pretty(s[1]), 13.5f, SUB2, true);
+                h.setPadding(dp(12), dp(14), dp(12), dp(6));
+                c.addView(h);
+                row = null;
+            }
+            if (row == null || inRow == per) {
+                row = new LinearLayout(this);
+                c.addView(row);
+                inRow = 0;
+            }
+            row.addView(cover(s[0], s[1], coverW), new LinearLayout.LayoutParams(coverW + dp(12), -2));
+            inRow++;
+        }
+        TextView note = text("Tap a paper to read it. Hold it to delete it from the tablet.", 12.5f, SUB2, false);
+        note.setPadding(dp(12), dp(14), dp(12), dp(4));
+        c.addView(note);
+        pop(anchor, "\uD83D\uDCDA My papers  (" + shelf.size() + ")", c, 900);
+    }
+
+    /** One paper on the shelf: its front page, its name and how many pages. */
+    private View cover(String edId, String day, int coverW) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(6), dp(4), dp(6), dp(10));
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setBackgroundColor(dark ? 0xFF2A2925 : 0xFFF4F1EA);
+        iv.setElevation(dp(3));
+        int coverH = Math.round(coverW * 2513f / 1625f);
+        box.addView(iv, new LinearLayout.LayoutParams(coverW, coverH));
+        boolean replica = edId.startsWith("r_");
+        String name;
+        if (replica) {
+            JSONObject p = paper(edId.substring(2));
+            name = p == null ? edId.substring(2) : p.optString("name");
+        } else {
+            name = "The Telegraph \u2022 " + Epaper.edition(edId).name;
+        }
+        TextView n = text(name, 13, INK, true);
+        n.setMaxLines(2);
+        n.setPadding(0, dp(6), 0, 0);
+        box.addView(n);
+        File dir = new File(new File(new File(getFilesDir(), "paper"), edId), day);
+        int pages = 0;
+        try {
+            for (String l : new String(java.nio.file.Files.readAllBytes(new File(dir, "pages.txt").toPath()), "UTF-8").split("\n")) if (!l.trim().isEmpty()) pages++;
+        } catch (IOException ignored) {
+            // unknown
+        }
+        box.addView(text((replica ? "Replica" : "Printed e-paper") + " \u2022 " + pages + " pages", 11.5f, SUB2, false));
+        File front = new File(dir, "1.img");
+        decode.execute(() -> {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(front.getPath(), o);
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= coverW) sample *= 2;
+            o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            Bitmap b = BitmapFactory.decodeFile(front.getPath(), o);
+            if (b != null) h.post(() -> iv.setImageBitmap(b));
+        });
+        box.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080), null, round(0xFFFFFFFF, 12)));
+        box.setOnClickListener(v -> closePop(() -> openSaved(edId, day)));
+        box.setOnLongClickListener(v -> {
+            closePop(() -> popConfirm(null, "Delete " + name + " of " + pretty(day) + " from the tablet?", "Delete", () -> {
+                File[] k = dir.listFiles();
+                if (k != null) for (File x : k) //noinspection ResultOfMethodCallIgnored
+                    x.delete();
+                //noinspection ResultOfMethodCallIgnored
+                dir.delete();
+                mem.evictAll();
+                Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+            }));
+            return true;
+        });
+        return box;
+    }
+
+    /** Opens a paper from the shelf: its newspaper (and edition) and its day. */
+    private void openSaved(String edId, String day) {
+        if (edId.startsWith("r_")) {
+            paperId = edId.substring(2);
+        } else {
+            paperId = TELEGRAPH;
+            pr.edit().putString("edition", edId).apply();
+        }
+        pr.edit().putString("paper", paperId).apply();
+        edition = currentEdition();
+        title.setText(paperName());
+        mem.evictAll();
+        open(day);
+    }
+
     // ------------------------------------------------------------------ the newspapers
 
     private JSONArray loadCatalog() {
@@ -316,31 +778,6 @@ public class MainActivity extends Activity {
     private Epaper.Edition currentEdition() {
         if (TELEGRAPH.equals(paperId)) return Epaper.edition(pr.getString("edition", "calcutta"));
         return Epaper.replica(paperId, paperName());
-    }
-
-    /** 📰 Every newspaper: The Telegraph (its printed e-paper) first, then the replicas, grouped by country. */
-    private void pickPaper() {
-        List<String> ids = new ArrayList<>();
-        List<CharSequence> names = new ArrayList<>();
-        ids.add(TELEGRAPH);
-        names.add("\uD83C\uDDEE\uD83C\uDDF3  The Telegraph  \u2022  printed e-paper");
-        for (int i = 0; i < catalog.length(); i++) {
-            JSONObject p = catalog.optJSONObject(i);
-            if (p == null || TELEGRAPH.equals(p.optString("id"))) continue;
-            ids.add(p.optString("id"));
-            names.add(flag(p.optString("cc")) + "  " + p.optString("name") + "  \u2022  " + Papers_countryName(p.optString("cc")) + " (replica)");
-        }
-        new AlertDialog.Builder(this, dialogTheme())
-                .setTitle("Newspapers")
-                .setSingleChoiceItems(names.toArray(new CharSequence[0]), Math.max(0, ids.indexOf(paperId)), (d, w) -> {
-                    d.dismiss();
-                    paperId = ids.get(w);
-                    pr.edit().putString("paper", paperId).apply();
-                    edition = currentEdition();
-                    title.setText(paperName());
-                    mem.evictAll();
-                    open(null);
-                }).show();
     }
 
     private static String flag(String cc) {
@@ -561,128 +998,108 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ sections, date, settings
 
-    private void showSections() {
+    private void showSections(View anchor) {
         if (issue == null || book == null) return;
         Map<String, Integer> secs = issue.sections();
-        List<String> names = new ArrayList<>();
-        List<Integer> pages = new ArrayList<>();
-        if (secs.isEmpty() || !secs.containsValue(1)) {
-            names.add("Front page  \u2022  page 1");
-            pages.add(1);
-        }
+        LinearLayout c = column();
+        if (secs.isEmpty() || !secs.containsValue(1)) c.addView(popRow("Front page", "page 1", false, () -> closePop(() -> book.jump(0))));
+        int now = book.page();
         for (Map.Entry<String, Integer> e : secs.entrySet()) {
-            names.add(e.getKey() + "  \u2022  page " + e.getValue());
-            pages.add(e.getValue());
+            int pg = e.getValue();
+            c.addView(popRow(e.getKey(), "page " + pg, sectionOf(issue, now).equals(e.getKey()), () -> closePop(() -> book.jump(pg - 1))));
         }
-        new AlertDialog.Builder(this, dialogTheme())
-                .setTitle("Sections")
-                .setItems(names.toArray(new CharSequence[0]), (d, w) -> book.jump(pages.get(w) - 1))
-                .show();
+        pop(anchor, "Sections", c, 420);
     }
 
-    private void pickDate() {
-        Calendar c = Calendar.getInstance();
+    private void pickDate(View anchor) {
+        Calendar cal = Calendar.getInstance();
         if (issue != null) {
             try {
                 Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(issue.day);
-                if (d != null) c.setTime(d);
+                if (d != null) cal.setTime(d);
             } catch (java.text.ParseException ignored) {
                 // today
             }
         }
-        DatePickerDialog dp = new DatePickerDialog(this, dialogTheme(), (v, y, m, d) -> {
-            String day = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
-            open(day);
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH));
-        dp.getDatePicker().setMaxDate(System.currentTimeMillis());
-        dp.show();
+        LinearLayout c = column();
+        android.widget.DatePicker dp = new android.widget.DatePicker(this);
+        dp.setMaxDate(System.currentTimeMillis());
+        dp.updateDate(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH));
+        c.addView(dp, new LinearLayout.LayoutParams(-2, -2));
+        ((LinearLayout.LayoutParams) dp.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(dp(12), dp(6), dp(12), 0);
+        TextView today = pill("Today's paper", false);
+        today.setOnClickListener(v -> closePop(() -> open(null)));
+        TextView go = pill("Open that day", true);
+        go.setOnClickListener(v -> {
+            String day = String.format(Locale.US, "%04d-%02d-%02d", dp.getYear(), dp.getMonth() + 1, dp.getDayOfMonth());
+            closePop(() -> open(day));
+        });
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, dp(46), 1);
+        a.setMargins(dp(4), 0, dp(4), 0);
+        btns.addView(today, a);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, dp(46), 1);
+        b.setMargins(dp(4), 0, dp(4), 0);
+        btns.addView(go, b);
+        c.addView(btns);
+        pop(anchor, "\uD83D\uDCC5 Choose a date", c, 420);
     }
 
-    private void showSettings() {
+    private void showSettings(View anchor) {
         String[] themes = {"system", "light", "dark"};
         String[] themeNames = {"Same as the tablet", "Light", "Dark"};
         int[] keeps = {7, 14, 30, 0};
         String[] keepNames = {"7 days", "14 days", "30 days", "Always"};
         String theme = pr.getString("theme", "system");
         int keep = pr.getInt("keep_days", 14);
-        boolean replica = edition.replica();
-        String[] rows = {
-                replica ? "\uD83D\uDD04  Make today's replica again (newest news)" : "\uD83D\uDDDE\uFE0F  Edition: " + edition.name,
-                "\uD83D\uDCC4  Save this paper as PDF",
-                "\uD83C\uDF17  Look: " + themeNames[Math.max(0, java.util.Arrays.asList(themes).indexOf(theme))],
-                "\uD83D\uDDC2\uFE0F  Keep papers on the tablet: " + keepNames[Math.max(0, indexOf(keeps, keep))],
-                "\uD83E\uDDF9  Delete saved papers (" + Epaper.savedMb(this) + " MB)",
-                "\u2139\uFE0F  About"
-        };
-        new AlertDialog.Builder(this, dialogTheme())
-                .setTitle("Settings")
-                .setItems(rows, (d, w) -> {
-                    if (w == 0 && replica) {
-                        if (issue != null) deleteDay(issue);
-                        mem.evictAll();
-                        open(null);
-                        return;
-                    }
-                    if (w == 1) {
-                        askPdf();
-                        return;
-                    }
-                    if (w > 1) w--;
-                    if (w == 0) {
-                        String[] eds = Epaper.editionNames().toArray(new String[0]);
-                        new AlertDialog.Builder(this, dialogTheme()).setTitle("Edition")
-                                .setSingleChoiceItems(eds, java.util.Arrays.asList(Epaper.EDITIONS).indexOf(edition), (dd, k) -> {
-                                    dd.dismiss();
-                                    pr.edit().putString("edition", Epaper.EDITIONS[k].id).apply();
-                                    edition = currentEdition();
-                                    open(null);
-                                }).show();
-                    } else if (w == 1) {
-                        new AlertDialog.Builder(this, dialogTheme()).setTitle("Look")
-                                .setSingleChoiceItems(themeNames, java.util.Arrays.asList(themes).indexOf(theme), (dd, k) -> {
-                                    dd.dismiss();
-                                    pr.edit().putString("theme", themes[k]).apply();
-                                    int at = book != null ? book.page() : 0;
-                                    build();
-                                    if (issue != null) showIssue(issue, at, openSeq);
-                                }).show();
-                    } else if (w == 2) {
-                        new AlertDialog.Builder(this, dialogTheme()).setTitle("Keep papers on the tablet")
-                                .setSingleChoiceItems(keepNames, indexOf(keeps, keep), (dd, k) -> {
-                                    dd.dismiss();
-                                    pr.edit().putInt("keep_days", keeps[k]).apply();
-                                    Epaper.cleanup(this, keeps[k]);
-                                }).show();
-                    } else if (w == 3) {
-                        new AlertDialog.Builder(this, dialogTheme())
-                                .setMessage("Delete every saved paper from the tablet? Today's paper is brought in again when you open it.")
-                                .setPositiveButton("Delete", (dd, k) -> {
-                                    Epaper.deleteAllSaved(this);
-                                    mem.evictAll();
-                                    Toast.makeText(this, "Saved papers deleted", Toast.LENGTH_SHORT).show();
-                                    open(wantDay);
-                                })
-                                .setNegativeButton("Cancel", null).show();
-                    } else {
-                        new AlertDialog.Builder(this, dialogTheme()).setTitle("World Newspaper")
-                                .setMessage("The Telegraph, exactly as it was printed, from the paper's own e-paper "
-                                        + "(epaper.telegraphindia.com).\n\nEvery other newspaper (\uD83D\uDCF0) is a replica: the app reads "
-                                        + "the paper's own website in a hidden browser and sets it as printed pages. Only what the "
-                                        + "website shows for free is used.\n\nDrag the edge of a page, or tap \u25B6, to turn it. "
-                                        + "Pinch or double-tap a page to read the small print. Turn the tablet sideways to see "
-                                        + "two pages side by side.\n\nVersion " + versionName())
-                                .setPositiveButton("OK", null).show();
-                    }
-                }).show();
-    }
-
-    private void deleteDay(Epaper.Issue is) {
-        File dir = Epaper.dayDir(this, is.edition, is.day);
-        File[] k = dir.listFiles();
-        if (k != null) for (File x : k) //noinspection ResultOfMethodCallIgnored
-            x.delete();
-        //noinspection ResultOfMethodCallIgnored
-        dir.delete();
+        LinearLayout c = column();
+        if (edition.replica()) {
+            c.addView(popRow("\uD83D\uDD04  Make today's replica again", "newest news", false, () -> closePop(() -> {
+                if (issue != null) deleteDay(issue);
+                mem.evictAll();
+                open(null);
+            })));
+        } else {
+            c.addView(popRow("\uD83D\uDDDE\uFE0F  Edition", edition.name, false, () -> closePop(() -> {
+                String[] eds = Epaper.editionNames().toArray(new String[0]);
+                popChoice(anchor, "Edition", eds, java.util.Arrays.asList(Epaper.EDITIONS).indexOf(edition), k -> {
+                    pr.edit().putString("edition", Epaper.EDITIONS[k].id).apply();
+                    edition = currentEdition();
+                    mem.evictAll();
+                    open(null);
+                });
+            })));
+        }
+        c.addView(popRow("\uD83D\uDCC4  Save this paper as PDF", "", false, () -> closePop(this::askPdf)));
+        c.addView(popRow("\uD83C\uDF17  Look", themeNames[Math.max(0, java.util.Arrays.asList(themes).indexOf(theme))], false, () -> closePop(() ->
+                popChoice(anchor, "Look", themeNames, java.util.Arrays.asList(themes).indexOf(theme), k -> {
+                    pr.edit().putString("theme", themes[k]).apply();
+                    int at = book != null ? book.page() : 0;
+                    build();
+                    if (issue != null) showIssue(issue, at, openSeq);
+                }))));
+        c.addView(popRow("\uD83D\uDDC2\uFE0F  Keep papers on the tablet", keepNames[Math.max(0, indexOf(keeps, keep))], false, () -> closePop(() ->
+                popChoice(anchor, "Keep papers on the tablet", keepNames, indexOf(keeps, keep), k -> {
+                    pr.edit().putInt("keep_days", keeps[k]).apply();
+                    Epaper.cleanup(this, keeps[k]);
+                }))));
+        c.addView(popRow("\uD83E\uDDF9  Delete saved papers", Epaper.savedMb(this) + " MB", false, () -> closePop(() ->
+                popConfirm(anchor, "Delete every saved paper from the tablet? Today's paper is brought in again when you open it.", "Delete", () -> {
+                    Epaper.deleteAllSaved(this);
+                    mem.evictAll();
+                    Toast.makeText(this, "Saved papers deleted", Toast.LENGTH_SHORT).show();
+                    open(wantDay);
+                }))));
+        TextView about = text("The Telegraph, exactly as it was printed, from the paper's own e-paper (main paper only). "
+                + "Every other newspaper (\uD83D\uDCF0) is a replica: the app reads the paper's own website in a hidden browser and sets it "
+                + "as printed pages, using only what the website shows for free.\n\nDrag the edge of a page, or tap \u25B6, to turn it. "
+                + "Pinch or double-tap a page to read the small print. Turn the tablet sideways to see two pages side by side.\n\nVersion "
+                + versionName(), 12.5f, SUB2, false);
+        about.setPadding(dp(16), dp(14), dp(16), dp(4));
+        about.setLineSpacing(0, 1.25f);
+        c.addView(about);
+        pop(anchor, "Settings", c, 460);
     }
 
     private static int indexOf(int[] a, int v) {

@@ -2,18 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:">
 <title>World Newspaper</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header id="bar">
+  <button class="icon" id="btnMenu" title="Menu: newspapers">&#x2630;</button>
   <div class="titles">
     <div class="title" id="title">The Telegraph</div>
     <div class="sub" id="sub"></div>
   </div>
-  <button class="icon" id="btnPapers" title="Newspapers">&#x1F4F0;</button>
-  <button class="icon" id="btnSections" title="Sections">&#x2630;</button>
+  <button class="icon" id="btnLibrary" title="My papers">&#x1F4DA;</button>
+  <button class="icon" id="btnSections" title="Sections">&#x1F4D1;</button>
   <button class="icon img" id="btnDate" title="Choose a date"><img src="img/calendar.png" alt="Choose a date"></button>
   <button class="icon img" id="btnSettings" title="Settings"><img src="img/settings.png" alt="Settings"></button>
 </header>
@@ -27,6 +28,16 @@
   <button class="turn" id="next" title="Turn the page (&#x2192;)">&#x25B6;</button>
 </footer>
 
+<div id="drawer" hidden>
+  <nav class="dpanel">
+    <div class="dhead"><span>World Newspaper</span><button class="x" id="drawerX">&#x2715;</button></div>
+    <div class="dlist" id="drawerList"></div>
+  </nav>
+</div>
+<div id="libraryPop" class="pop" hidden>
+  <div class="popcard wide"><div class="pophead"><span id="libTitle">&#x1F4DA; My papers</span> <button class="x" data-close="libraryPop">&#x2715;</button></div>
+    <div id="libList" class="padded"></div></div>
+</div>
 <div id="papersPop" class="pop" hidden>
   <div class="popcard"><div class="pophead">Newspapers <button class="x" data-close="papersPop">&#x2715;</button></div><div id="papersList"></div></div>
 </div>

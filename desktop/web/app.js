@@ -24,6 +24,74 @@
     document.body.classList.toggle('dark', dark);
   }
 
+
+  // ---------------------------------------------------------------- the macOS Genie: pop-ups pour out of the button and back in
+  let lastPress = { x: innerWidth / 2, y: 40 };
+  document.addEventListener('pointerdown', (e) => { lastPress = { x: e.clientX, y: e.clientY }; }, true);
+  const clamp = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+  const smooth = (x) => x * x * (3 - 2 * x);
+  function genie(card, tx, ty, opening, done) {
+    const r = card.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) { if (done) done(); return; }
+    const ROWS = 60, W = r.width, H = r.height, sh = H / ROWS;
+    const layer = el('div');
+    layer.id = 'genie';
+    const strips = [];
+    const scrolls = [...card.querySelectorAll('*')].filter((x) => x.scrollTop > 0).map((x) => [x, x.scrollTop]);
+    for (let j = 0; j < ROWS; j++) {
+      const st = el('div', 'gstrip');
+      Object.assign(st.style, { left: r.left + 'px', top: (r.top + j * sh) + 'px', width: W + 'px', height: (sh + 1) + 'px' });
+      const c = card.cloneNode(true);
+      c.removeAttribute('id');
+      Object.assign(c.style, { top: (-j * sh) + 'px', width: W + 'px', height: H + 'px' });
+      st.appendChild(c);
+      layer.appendChild(st);
+      strips.push(st);
+      // keep scrolled lists where they were
+      const cs = [...c.querySelectorAll('*')];
+      const all = [...card.querySelectorAll('*')];
+      for (const [x, top] of scrolls) { const i = all.indexOf(x); if (cs[i]) requestAnimationFrame(() => { cs[i].scrollTop = top; }); }
+    }
+    document.body.appendChild(layer);
+    card.style.visibility = 'hidden';
+    const cx = r.left + W / 2, up = ty < r.top + H / 2, d = Math.max(1, up ? r.top + H - ty : ty - r.top), tip = 16;
+    const ys = new Float32Array(ROWS + 1), ws = new Float32Array(ROWS + 1), cs2 = new Float32Array(ROWS + 1);
+    const frame = (p) => {
+      const a = smooth(clamp(p / 0.4)), bb = clamp((p - 0.25) / 0.75), b = bb * bb;
+      for (let j = 0; j <= ROWS; j++) {
+        const yo = r.top + H * j / ROWS;
+        const u0 = up ? yo - ty : ty - yo;
+        const u = u0 >= 0 ? Math.max(u0 - b * d, 0) : u0 * (1 - b);
+        ys[j] = up ? ty + u : ty - u;
+        const sm = smooth(clamp(Math.max(u, 0) / d));
+        const fw = tip + (W - tip) * sm, fx = tx + (cx - tx) * sm;
+        ws[j] = W + (fw - W) * a;
+        cs2[j] = cx + (fx - cx) * a;
+      }
+      for (let j = 0; j < ROWS; j++) {
+        const y0 = up ? Math.min(ys[j], ys[j + 1]) : Math.min(ys[j], ys[j + 1]);
+        const hh = Math.abs(ys[j + 1] - ys[j]);
+        const w = (ws[j] + ws[j + 1]) / 2, c = (cs2[j] + cs2[j + 1]) / 2;
+        // the strip leans so its sides follow the funnel (no steps): x moves from the top edge's centre to the bottom edge's
+        const top = ys[j] <= ys[j + 1] ? j : j + 1, bot = top === j ? j + 1 : j;
+        const lean = hh > 0.01 ? ((cs2[bot] - cs2[top])) / Math.max(0.001, hh) : 0;
+        const sx = w / W, sy = Math.max(0.001, hh) / sh;
+        const x0 = cs2[top] - w / 2 - r.left;
+        strips[j].style.transform = 'matrix(' + sx.toFixed(4) + ',0,' + (lean * sy).toFixed(4) + ',' + sy.toFixed(4) + ',' + x0.toFixed(2) + ',' + (y0 - (r.top + j * sh)).toFixed(2) + ')';
+      }
+      layer.style.opacity = String(1 - clamp((p - 0.86) / 0.14));
+    };
+    const ms = opening ? 560 : 500, t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / ms);
+      frame(opening ? 1 - k : k);
+      if (k < 1) requestAnimationFrame(step);
+      else { layer.remove(); if (opening) card.style.visibility = ''; if (done) done(); }
+    };
+    frame(opening ? 1 : 0);
+    requestAnimationFrame(step);
+  }
+
   // ---------------------------------------------------------------- opening a day's paper
   async function open(day) {
     const seq = ++S.seq;
@@ -370,8 +438,23 @@
   }
 
   // ---------------------------------------------------------------- sections, date, settings
-  function pop(id) { $(id).hidden = false; }
-  function closePop(id) { $(id).hidden = true; }
+  const popFrom = {};
+  function pop(id) {
+    const p = $(id);
+    popFrom[id] = { ...lastPress };
+    p.hidden = false;
+    const card = p.querySelector('.popcard');
+    if (card) genie(card, popFrom[id].x, popFrom[id].y, true);
+  }
+  function closePop(id, after) {
+    const p = $(id);
+    if (p.hidden) { if (after) after(); return; }
+    const card = p.querySelector('.popcard');
+    const to = popFrom[id] || lastPress;
+    if (!card) { p.hidden = true; if (after) after(); return; }
+    p.classList.add('closing');
+    genie(card, to.x, to.y, false, () => { p.hidden = true; p.classList.remove('closing'); card.style.visibility = ''; if (after) after(); });
+  }
   function showSections() {
     if (!total()) return;
     const box = $('sectionsList');
@@ -402,6 +485,101 @@
     $('setKeep').value = String(S.settings.keep_days == null ? 14 : S.settings.keep_days);
     $('setDelete').textContent = '\u{1F9F9} Delete saved papers (' + (await EP.savedMb()) + ' MB)';
     pop('settingsPop');
+  }
+
+  // ---------------------------------------------------------------- ☰ the menu with every newspaper
+  function openMenu() {
+    const list = $('drawerList');
+    list.textContent = '';
+    let n = 0;
+    const item = (label, color, on, fn) => {
+      const b = el('button', 'ditem' + (on ? ' on' : ''));
+      const dot = el('span', 'dot');
+      dot.style.background = color;
+      b.append(dot, el('span', null, label));
+      if (on) b.style.background = color;
+      b.style.animationDelay = Math.min(18, n++) * 22 + 120 + 'ms';
+      b.onclick = () => closeMenu(fn);
+      list.appendChild(b);
+      return b;
+    };
+    const group = (t) => { const g = el('div', 'dgroup', t); list.appendChild(g); };
+    item('\u{1F4DA}  My papers', '#0F766E', false, () => showLibrary());
+    group('PRINTED E-PAPER');
+    item('\u{1F1EE}\u{1F1F3}  The Telegraph', '#0F172A', isTelegraph(), () => choosePaper('telegraph_in'));
+    let last = '';
+    for (const p of S.papers) {
+      if (p.id === 'telegraph_in') continue;
+      if (p.cc !== last) { last = p.cc; group(flagOf(p.cc) + '  ' + p.country.toUpperCase() + '  \u2022  REPLICA'); }
+      item(p.name, p.color || '#475569', p.id === S.paper, () => choosePaper(p.id));
+    }
+    const d = $('drawer');
+    d.classList.remove('closing');
+    d.hidden = false;
+    const on = list.querySelector('.ditem.on');
+    if (on) list.scrollTop = Math.max(0, on.offsetTop - list.clientHeight / 3);
+  }
+  function closeMenu(after) {
+    const d = $('drawer');
+    if (d.hidden) { if (after) after(); return; }
+    d.classList.add('closing');
+    setTimeout(() => { d.hidden = true; d.classList.remove('closing'); if (after) after(); }, 240);
+  }
+  async function choosePaper(id) {
+    S.paper = id;
+    S.settings = await EP.setSetting('paper', id);
+    pics.clear();
+    open(null);
+  }
+
+  // ---------------------------------------------------------------- 📚 my papers: every paper kept on this PC
+  const covers = new Map();      // the front pages as short blob: addresses (so the Genie can copy them cheaply)
+  async function coverUrl(ed, day) {
+    const k = ed + '/' + day;
+    if (covers.has(k)) return covers.get(k);
+    const d = await EP.cover(ed, day);
+    if (!d) return '';
+    const comma = d.indexOf(','), bin = atob(d.slice(comma + 1)), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: d.slice(5, d.indexOf(';')) });
+    const u = URL.createObjectURL(blob);
+    covers.set(k, u);
+    return u;
+  }
+  async function showLibrary() {
+    const list = await EP.library();
+    const box = $('libList');
+    box.textContent = '';
+    $('libTitle').textContent = '\u{1F4DA} My papers (' + list.length + ')';
+    if (!list.length) box.appendChild(el('div', 'small', 'No papers are kept on this PC yet. Open a newspaper and it is kept here.'));
+    let day = '', shelf = null;
+    for (const it of list) {
+      if (it.day !== day) { day = it.day; box.appendChild(el('div', 'shelfday', pretty(day))); shelf = el('div', 'shelf'); box.appendChild(shelf); }
+      const c = el('div', 'cover');
+      const img = el('div', 'img');
+      const del = el('button', 'del', '\u2715');
+      del.title = 'Delete from this PC';
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm('Delete ' + it.name + ' of ' + pretty(it.day) + ' from this PC?')) return;
+        await EP.deleteIssue(it.ed, it.day);
+        c.remove();
+        toast('Deleted');
+      };
+      c.append(img, del, el('div', 'n', it.name), el('div', 'm', (it.replica ? 'Replica' : 'Printed e-paper') + ' \u2022 ' + it.pages + ' pages'));
+      c.onclick = () => closePop('libraryPop', () => openSaved(it));
+      shelf.appendChild(c);
+      coverUrl(it.ed, it.day).then((u) => { if (u) img.style.backgroundImage = 'url(' + u + ')'; });
+    }
+    if (list.length) box.appendChild(el('div', 'small', 'Click a paper to read it. \u2715 deletes it from this PC.'));
+    pop('libraryPop');
+  }
+  async function openSaved(it) {
+    S.paper = it.paper;
+    S.settings = await EP.setSetting('paper', it.paper);
+    if (!it.replica) { S.settings = await EP.setSetting('edition', it.ed); S.ed = it.ed; }
+    pics.clear();
+    open(it.day);
   }
 
   function showPapers() {
@@ -438,7 +616,10 @@
       $('progress').textContent = d.text;
       showMessage('\u{1F5DE}\uFE0F\n\nMaking today\u2019s ' + paperName() + '\n\n' + d.text + '\n' + d.pct + '%');
     });
-    $('btnPapers').onclick = showPapers;
+    $('btnMenu').onclick = openMenu;
+    $('btnLibrary').onclick = showLibrary;
+    $('drawerX').onclick = () => closeMenu();
+    $('drawer').addEventListener('click', (e) => { if (e.target === $('drawer')) closeMenu(); });
     $('setPdf').onclick = savePdf;
     $('setRemake').onclick = async () => { closePop('settingsPop'); pics.clear(); S.seq++; showMessage('\u{1F5DE}\uFE0F\n\nMaking today\u2019s ' + paperName() + ' again\u2026'); const seq = ++S.seq; S.making = seq; const m = await EP.remakeReplica(S.paper); S.making = 0; if (seq === S.seq) { if (m && m.ok) open(null); else showMessage((m && m.error) || 'The replica could not be made.', true); } };
     applyLook();
@@ -465,7 +646,7 @@
       await EP.deleteSaved(); pics.clear(); closePop('settingsPop'); toast('Saved papers deleted'); open(S.wantDay);
     };
     document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closePop(b.dataset.close); });
-    document.querySelectorAll('.pop').forEach((p) => p.addEventListener('click', (e) => { if (e.target === p) p.hidden = true; }));
+    document.querySelectorAll('.pop').forEach((p) => p.addEventListener('click', (e) => { if (e.target === p) closePop(p.id); }));
     const b = $('book');
     b.addEventListener('pointerdown', down);
     window.addEventListener('pointermove', move);
@@ -475,7 +656,8 @@
         if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); turn(1); }
         else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); turn(-1); }
         else if (e.key === 'Escape') document.querySelectorAll('.npage.zoom').forEach((z) => z.classList.remove('zoom'));
-      } else if (e.key === 'Escape') document.querySelectorAll('.pop').forEach((p) => { p.hidden = true; });
+      } else if (e.key === 'Escape') document.querySelectorAll('.pop:not([hidden])').forEach((p) => closePop(p.id));
+      if (e.key === 'Escape' && !$('drawer').hidden) closeMenu();
     });
     window.addEventListener('resize', () => {
       if (S.turning || !total()) return;

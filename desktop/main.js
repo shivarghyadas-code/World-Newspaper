@@ -136,7 +136,7 @@ async function savePdf(paperId, day) {
 }
 
 const api = {
-  init: () => ({ settings, editions: EDITIONS.map((e) => ({ id: e.id, name: e.name })), papers: PAPERS.map((p) => ({ id: p.id, name: p.name, cc: p.cc, country: new Intl.DisplayNames(['en'], { type: 'region' }).of(p.cc) })), version: app.getVersion() }),
+  init: () => ({ settings, editions: EDITIONS.map((e) => ({ id: e.id, name: e.name })), papers: PAPERS.map((p) => ({ id: p.id, name: p.name, cc: p.cc, color: p.color, country: new Intl.DisplayNames(['en'], { type: 'region' }).of(p.cc) })), version: app.getVersion() }),
   setSetting: (k, v) => {
     if (!['paper', 'edition', 'theme', 'keep_days'].includes(k)) return settings;
     settings[k] = v; saveSettings();
@@ -179,6 +179,31 @@ const api = {
   savedMb: () => ep.savedMb(),
   deleteSaved: () => { ep.deleteAll(); return true; },
   cleanup: () => ep.cleanup(settings.keep_days),
+  /** 📚 Every paper kept on this PC: [{ed, day, pages, replica, paper, name}], newest first. */
+  library: () => {
+    const out = [];
+    const root = path.join(app.getPath('userData'), 'paper');
+    const ls = (d) => { try { return fs.readdirSync(d); } catch (e) { return []; } };
+    for (const ed of ls(root)) for (const day of ls(path.join(root, ed))) {
+      let pages = 0;
+      try { pages = JSON.parse(fs.readFileSync(path.join(root, ed, day, 'pages.json'), 'utf8')).length; } catch (e) { continue; }
+      const replica = ed.startsWith('r_');
+      const paper = replica ? ed.slice(2) : TELEGRAPH;
+      const name = replica ? ((paperOf(paper) || {}).name || paper) : 'The Telegraph \u2022 ' + edition(ed).name;
+      out.push({ ed, day, pages, replica, paper, name });
+    }
+    return out.sort((a, b) => (a.day === b.day ? a.name.localeCompare(b.name) : a.day < b.day ? 1 : -1));
+  },
+  cover: (ed, day) => {
+    try {
+      const buf = fs.readFileSync(path.join(app.getPath('userData'), 'paper', String(ed).replace(/[\\/.]/g, ''), String(day).replace(/[^0-9-]/g, ''), '1.img'));
+      return 'data:' + (buf[0] === 0x89 ? 'image/png' : 'image/jpeg') + ';base64,' + buf.toString('base64');
+    } catch (e) { return null; }
+  },
+  deleteIssue: (ed, day) => {
+    fs.rmSync(path.join(app.getPath('userData'), 'paper', String(ed).replace(/[\\/.]/g, ''), String(day).replace(/[^0-9-]/g, '')), { recursive: true, force: true });
+    return true;
+  },
   savePdf: async (paperId, day) => { try { return await savePdf(paperId, day); } catch (e) { return { ok: false, error: e.message }; } },
 };
 ipcMain.handle('ep', async (e, name, args) => (api[name] ? api[name](...(args || [])) : null));
