@@ -7,154 +7,43 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="app">
-  <aside id="side">
-    <header id="bar">
-      <button class="icon" id="btnMenu" title="Topics and filters">&#x2630;</button>
-      <div class="titles">
-        <div class="title">World Newspaper</div>
-        <div class="sub" id="today"></div>
-      </div>
-      <button class="icon img" id="btnWords" title="My words and their Bengali meanings"><img src="img/words.png" alt="My words"></button>
-      <button class="icon img" id="btnDates" title="Calendar"><img src="img/calendar.png" alt="Calendar"></button>
-      <button class="icon img" id="btnCollect" title="Collect news now"><img id="refreshGlyph" src="img/refresh.png" alt="Collect news now"><canvas id="loaderCv" width="80" height="80" hidden></canvas></button>
-      <button class="icon img" id="btnSettings" title="Settings"><img src="img/settings.png" alt="Settings"></button>
-    </header>
-    <div id="status"></div>
-    <div class="searchbox"><input id="search" type="search" placeholder="&#x1F50D;  Search saved news&#x2026;"><button class="clearx" data-for="search" title="Clear" hidden>&#x2715;</button></div>
-    <div id="chips"></div>
-    <div id="list"></div>
-  </aside>
-  <main id="reader">
-    <div class="placeholder" id="placeholder">
-      <div class="big">&#x1F4F0;</div>
-      <div>Pick a news item on the left to read its key points.</div>
-    </div>
-    <article id="article" hidden></article>
-  </main>
-</div>
+<header id="bar">
+  <div class="titles">
+    <div class="title">The Telegraph</div>
+    <div class="sub" id="sub"></div>
+  </div>
+  <button class="icon" id="btnSections" title="Sections">&#x2630;</button>
+  <button class="icon img" id="btnDate" title="Choose a date"><img src="img/calendar.png" alt="Choose a date"></button>
+  <button class="icon img" id="btnSettings" title="Settings"><img src="img/settings.png" alt="Settings"></button>
+</header>
+<main id="table">
+  <div id="book"></div>
+  <div id="message" hidden></div>
+</main>
+<footer id="foot">
+  <button class="turn" id="prev" title="Turn back (&#x2190;)">&#x25C0;</button>
+  <div class="mid"><div id="pageLabel"></div><div id="progress"></div></div>
+  <button class="turn" id="next" title="Turn the page (&#x2192;)">&#x25B6;</button>
+</footer>
 
-<div id="paperPop" hidden>
-  <div class="npbar">
-    <button class="npbtn" id="npClose" title="Close (Esc)">&#x2715;</button>
-    <div class="npname" id="npName"></div>
-    <div class="nppagel" id="npPage"></div>
-    <button class="npbtn" id="npPrev" title="Turn back (&#x2190;)">&#x25C0;</button>
-    <button class="npbtn" id="npNext" title="Turn the page (&#x2192;)">&#x25B6;</button>
-  </div>
-  <div id="npBook"></div>
+<div id="sectionsPop" class="pop" hidden>
+  <div class="popcard"><div class="pophead">Sections <button class="x" data-close="sectionsPop">&#x2715;</button></div><div id="sectionsList"></div></div>
 </div>
-
-<div id="npChoosePop" class="pop" hidden>
-  <div class="popcard">
-    <div class="pophead">&#x1F4F0; Read as newspaper <button class="x" data-close="npChoosePop">&#x2715;</button></div>
-    <div id="npChoose"></div>
-  </div>
+<div id="datePop" class="pop" hidden>
+  <div class="popcard"><div class="pophead">Choose a date <button class="x" data-close="datePop">&#x2715;</button></div>
+    <div class="padded"><input type="date" id="dateIn"><button class="btn" id="dateGo">Open that day&#x2019;s paper</button>
+      <button class="btn ghost" id="dateToday">Today&#x2019;s paper</button></div></div>
 </div>
-
-<div id="drawer" class="pop drawerpop" hidden>
-  <nav class="drawer">
-    <div class="pophead">Menu <button class="x" data-close="drawer">&#x2715;</button></div>
-    <div class="menuwrap">
-      <div class="dpad"><button class="btn fill rbtn" id="btnResearch"><span class="dtext">&#x1F50E; Research a topic</span></button></div>
-      <div class="dlabel">Show</div>
-      <div id="drawerItems"></div>
-      <div class="dlabel">Backup</div>
-      <div id="drawerBackup">
-        <button class="ditem" id="dPdf"><span class="dtext">&#x1F4C4; Export as PDF&#x2026;</span></button>
-        <button class="ditem" id="dTxt"><span class="dtext">&#x1F4DD; Export as a text file</span></button>
-      </div>
-    </div>
-  </nav>
-</div>
-<div id="backupPop" class="pop" hidden>
-  <div class="popcard wide">
-    <div class="pophead">&#x1F4C4; Export as PDF <button class="x" data-close="backupPop">&#x2715;</button></div>
-    <div class="pbody" id="backupBody"></div>
-  </div>
-</div>
-<div id="researchPop" class="pop" hidden>
-  <div class="popcard wide">
-    <div class="pophead">&#x1F50E; Research <button class="x" data-close="researchPop">&#x2715;</button></div>
-    <div class="pbody">
-      <div class="small">Write a news topic, a headline or a question. The app reads several newspapers' reports, joins them into one
-        complete story with the articles' real photos, and saves it under &#x1F50E; My research (it also syncs to the phone).
-        To speak instead of typing, click &#x1F3A4; Speak, say it, then click it again &#x2014; it writes what you said only after the second click.</div>
-      <div class="qwrap"><textarea id="rQuery" class="field" rows="3" placeholder="e.g. Chandrayaan-3 landing, Gaganyaan crew module test, Kolkata bridge collapse"></textarea><button class="clearx top" data-for="rQuery" title="Clear" hidden>&#x2715;</button></div>
-      <div class="rrow">
-        <button class="btn" id="rMic" title="Speak instead of typing">&#x1F3A4; Speak</button>
-        <button class="btn fill" id="rGo">&#x1F50E; Research</button>
-      </div>
-      <div id="rStatus" class="rstatus"></div>
-      <div id="rOld"></div>
-    </div>
-  </div>
-</div>
-<div id="dayPop" class="pop" hidden>
-  <div class="popcard wide">
-    <div class="pophead"><span id="dayTitle">&#x1F4C5;</span> <button class="x" id="dayClose">&#x2715;</button></div>
-    <div class="pbody">
-      <div id="dayStatus" class="rstatus"></div>
-      <div id="dayList"></div>
-      <div class="rrow" id="dayBtns" hidden>
-        <button class="btn" id="dayNo">Don't save</button>
-        <button class="btn fill" id="dayYes">&#x1F4BE; Save selected</button>
-      </div>
-    </div>
-  </div>
-</div>
-<div id="timePop" class="pop" hidden>
-  <div class="popcard">
-    <div class="pophead">Collect news at <button class="x" data-close="timePop">&#x2715;</button></div>
-    <div class="pbody">
-      <div class="thead"><span id="tH" class="tbig"></span><span class="tcolon">:</span><span id="tM" class="tbig"></span>
-        <span class="tampm"><button id="tAm">AM</button><button id="tPm">PM</button></span></div>
-      <div id="tDial" class="dial"><div id="tHand" class="hand"><span id="tKnob" class="knob"></span></div><div class="pin"></div></div>
-      <div class="small tcenter">Click or drag an hour, then the minutes.</div>
-      <div class="rrow"><button class="btn" id="tCancel">Cancel</button><button class="btn fill" id="tOk">OK</button></div>
-    </div>
-  </div>
-</div>
-<div id="datesPop" class="pop" hidden>
-  <div class="popcard">
-    <div class="pophead">&#x1F4C5; Calendar <button class="x" data-close="datesPop">&#x2715;</button></div>
-    <div class="cal">
-      <div class="calhead"><button class="calnav" id="calPrev">&#x2039;</button><button class="caltitle" id="calTitle"></button><button class="calnav" id="calNext">&#x203A;</button></div>
-      <div class="small calhint">Click the month to choose a year. &#x25CF; = news saved that day.</div>
-      <div id="calGrid"></div>
-    </div>
-  </div>
-</div>
-
 <div id="settingsPop" class="pop" hidden>
-  <div class="popcard wide">
-    <div class="pophead">Settings <button class="x" data-close="settingsPop">&#x2715;</button></div>
-    <div id="settingsBody"></div>
-  </div>
+  <div class="popcard"><div class="pophead">Settings <button class="x" data-close="settingsPop">&#x2715;</button></div>
+    <div class="padded">
+      <label>&#x1F5DE;&#xFE0F; Edition <select id="setEdition"></select></label>
+      <label>&#x1F317; Look <select id="setTheme"><option value="system">Same as Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <label>&#x1F5C2;&#xFE0F; Keep papers on this PC <select id="setKeep"><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="0">Always</option></select></label>
+      <button class="btn ghost" id="setDelete">&#x1F9F9; Delete saved papers</button>
+      <div class="small" id="about"></div>
+    </div></div>
 </div>
-
-<div id="wordPop" class="pop" hidden>
-  <div class="popcard">
-    <div class="pophead"><span id="wordTitle">&#x1F4D6; Save word</span> <button class="x" data-close="wordPop">&#x2715;</button></div>
-    <div class="wordform">
-      <div class="lbl">Word</div>
-      <input id="wWord" class="field" placeholder="English word">
-      <div class="lbl">Bengali meaning (&#x09AC;&#x09BE;&#x0982;&#x09B2;&#x09BE; &#x0985;&#x09B0;&#x09CD;&#x09A5;) &#x2014; one meaning per line</div>
-      <textarea id="wMeaning" class="field" placeholder="&#x09AC;&#x09BE;&#x0982;&#x09B2;&#x09BE; &#x0985;&#x09B0;&#x09CD;&#x09A5; &#x09B2;&#x09BF;&#x0996;&#x09C1;&#x09A8;" rows="4"></textarea>
-      <div id="wPickHint" class="lbl" hidden>Meaning that fits this story (click to change):</div>
-      <div id="wPick"></div>
-      <div id="wSentence" class="small"></div>
-      <button id="wGoogle" class="linkbtn google">&#x1F310; Get meanings again</button>
-      <button id="wSuggest" class="linkbtn" hidden>&#x2728; Suggest meaning (Gemini)</button>
-      <div class="actions">
-        <button id="wSave" class="btn fill">Save</button>
-        <button id="wDelete" class="btn red" hidden>Delete</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<button id="pickWord" hidden>&#x1F4D6; Save word</button>
 <div id="toast" hidden></div>
 <script src="app.js"></script>
 </body>
