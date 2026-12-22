@@ -231,11 +231,13 @@
     return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
   }
   function storyAt(list, fx, fy) {
-    let best = null, area = Infinity;
+    let best = null, area = Infinity, near = null, dist = 0.015;      // a click in a narrow gap: the nearest story
     for (const s of list) for (const [x, y, w, h] of s.r) {
       if (fx >= x - 0.004 && fx <= x + w + 0.004 && fy >= y - 0.004 && fy <= y + h + 0.004 && w * h < area) { area = w * h; best = s; }
+      const d = Math.hypot(Math.max(x - fx, 0, fx - x - w), Math.max(y - fy, 0, fy - y - h));
+      if (d < dist) { dist = d; near = s; }
     }
-    return best;
+    return best || near;
   }
   /** A double-click on page i: the story there is saved (highlighted) — or unsaved, when it was saved already. */
   async function storyTap(i, sheet, e) {
@@ -633,10 +635,19 @@
   }
   // the mouse (or a finger on a touch screen) on the edge of the page
   let drag = null;
+  // A click on the edge of the page turns it, but a double-click there saves the story under it (stories in the outer
+  // column sit on the edge): so the turn waits a moment to see whether a second click follows.
+  let edgeClick = null;
   function down(e) {
     if (S.turning || anyZoomed() || !total()) return;
     const b = $('book'), r = b.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (edgeClick && performance.now() - edgeClick.t < 450 && Math.hypot(x - edgeClick.x, y - edgeClick.y) < 24) {
+      clearTimeout(edgeClick.timer);           // the second click of a double-click: no turn, no drag
+      edgeClick = null;
+      drag = null;
+      return;
+    }
     const fwd = x > r.width - 90 && S.page + (S.spread ? 2 : 1) < total();
     const back = x < 70 && S.page > 0;
     if (!fwd && !back) return;
@@ -662,7 +673,11 @@
     if (!drag) return;
     const d = drag;
     drag = null;
-    if (!d.started) { turn(d.fwd ? 1 : -1); return; }       // a click on the page edge turns it too
+    if (!d.started) {                                         // a click on the page edge turns it too (unless a second click follows)
+      const dir = d.fwd ? 1 : -1;
+      edgeClick = { t: performance.now(), x: d.sx, y: d.sy, timer: setTimeout(() => { edgeClick = null; turn(dir); }, 430) };
+      return;
+    }
     const c = d.c, x = c.px, y = c.py;
     const mid = (c.cx + c.done) / 2;
     const over = d.v < -600 || (d.v < 600 && x < mid);

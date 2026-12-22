@@ -109,17 +109,20 @@ final class Stories {
 
     /** The story under a point of the page (the smallest box that holds it), or null. */
     static Story at(List<Story> list, float fx, float fy) {
-        Story best = null;
-        float bestArea = Float.MAX_VALUE;
+        Story best = null, near = null;
+        float bestArea = Float.MAX_VALUE, nearDist = 0.015f;          // a tap in a narrow gap: the nearest story
         for (Story s : list) {
             for (RectF b : s.boxes) {
                 if (fx >= b.left - 0.004f && fx <= b.right + 0.004f && fy >= b.top - 0.004f && fy <= b.bottom + 0.004f) {
                     float area = b.width() * b.height();
                     if (area < bestArea) { bestArea = area; best = s; }
                 }
+                float dx = Math.max(Math.max(b.left - fx, 0), fx - b.right), dy = Math.max(Math.max(b.top - fy, 0), fy - b.bottom);
+                float d = (float) Math.hypot(dx, dy);
+                if (d < nearDist) { nearDist = d; near = s; }
             }
         }
-        return best;
+        return best != null ? best : near;
     }
 
     // ------------------------------------------------------------------ saved stories
