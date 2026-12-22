@@ -334,7 +334,7 @@
     const t = MV.i + dir;
     if (t < 0 || t >= total()) return;
     MV.i = t;
-    rustle(0.55);
+    rustle(0.45);
     maxShow();
   }
   function closeMax() {
@@ -526,7 +526,7 @@
     S.turning = true;
     const b = $('book');
     b.classList.add('turning');
-    rustle(0.9);
+    rustle(0.7);
     const W = b.clientWidth, H = b.clientHeight;
     const forward = target > S.page;
     const cur = b.firstChild;
@@ -896,7 +896,7 @@
     $('setEdition').onchange = async (e) => { S.settings = await EP.setSetting('edition', e.target.value); S.ed = e.target.value; closePop('settingsPop'); pics.clear(); open(null); };
     $('setTheme').onchange = async (e) => { S.settings = await EP.setSetting('theme', e.target.value); applyLook(); };
     $('setKeep').onchange = async (e) => { S.settings = await EP.setSetting('keep_days', Number(e.target.value)); };
-    $('setSound').onchange = async (e) => { S.settings = await EP.setSetting('sound', e.target.checked); if (e.target.checked) rustle(0.9); };
+    $('setSound').onchange = async (e) => { S.settings = await EP.setSetting('sound', e.target.checked); if (e.target.checked) rustle(0.7); };
     $('setDelete').onclick = async () => {
       if (!confirm('Delete every saved paper from this PC? Today\u2019s paper is brought in again when you open it.')) return;
       await EP.deleteSaved(); pics.clear(); closePop('settingsPop'); toast('Saved papers deleted'); open(S.wantDay);

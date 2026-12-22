@@ -313,7 +313,7 @@ final class PaperBook extends FrameLayout {
     private void startCurl(float hingeX, boolean top, Runnable ready) {
         curl = new CurlView(act, dark);
         book.addView(curl, new LayoutParams(-1, -1));
-        rustle(0.9f);
+        rustle(0.7f);
         curl.post(() -> {
             curl.set(frontBmp, backBmp, hingeX);
             curl.corner(top);

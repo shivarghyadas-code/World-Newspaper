@@ -1117,7 +1117,7 @@ public class MainActivity extends Activity {
         c.addView(popRow((PaperBook.sound ? "\uD83D\uDD0A" : "\uD83D\uDD07") + "  Page-turn sound", PaperBook.sound ? "On" : "Off", false, () -> {
             PaperBook.sound = !PaperBook.sound;
             pr.edit().putBoolean("sound", PaperBook.sound).apply();
-            if (PaperBook.sound) PaperBook.rustle(0.9f);
+            if (PaperBook.sound) PaperBook.rustle(0.7f);
             closePop(null);
             Toast.makeText(this, "Page-turn sound " + (PaperBook.sound ? "on" : "off"), Toast.LENGTH_SHORT).show();
         }));
@@ -1474,8 +1474,8 @@ public class MainActivity extends Activity {
         TextView prev = text("\u25C0", 18, 0xFFFFFFFF, true);
         TextView next = text("\u25B6", 18, 0xFFFFFFFF, true);
         for (TextView t : new TextView[]{prev, next}) { t.setPadding(dp(14), dp(8), dp(14), dp(8)); t.setGravity(Gravity.CENTER); }
-        prev.setOnClickListener(v -> { if (maxPage > 0) { maxPage--; PaperBook.rustle(0.55f); show.run(); } });
-        next.setOnClickListener(v -> { if (maxPage + 1 < is.pages.size()) { maxPage++; PaperBook.rustle(0.55f); show.run(); } });
+        prev.setOnClickListener(v -> { if (maxPage > 0) { maxPage--; PaperBook.rustle(0.45f); show.run(); } });
+        next.setOnClickListener(v -> { if (maxPage + 1 < is.pages.size()) { maxPage++; PaperBook.rustle(0.45f); show.run(); } });
         pill.addView(prev);
         pill.addView(label);
         pill.addView(next);
