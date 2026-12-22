@@ -193,8 +193,6 @@
     try {
       const a = SOUND.cloneNode();
       a.volume = volume;
-      a.preservesPitch = false;
-      a.playbackRate = 0.93 + Math.random() * 0.14;
       a.play().catch(() => {});
     } catch (e) { /* no sound */ }
   }
@@ -264,92 +262,44 @@
   }
 
   // ---------------------------------------------------------------- ⤢ one page full screen
-  let MV = null;
-  async function openMax(i) {
-    if (MV || !total()) return;
-    const v = el('div', 'maxview');
-    const stage = el('div', 'mvstage'), box = el('div', 'mvpage'), img = el('img'), layer = el('div', 'marks');
-    img.draggable = false;
-    box.append(img, layer);
-    stage.appendChild(box);
-    const min = el('button', 'mvbtn mvmin', '\u2921');
-    min.title = 'Back to the newspaper (Esc)';
-    const pill = el('div', 'mvpill'), prev = el('button', 'mvturn', '\u25C0'), next = el('button', 'mvturn', '\u25B6'), label = el('span', 'mvlabel');
-    prev.title = 'Page before (\u2190)';
-    next.title = 'Page after (\u2192)';
-    pill.append(prev, label, next);
-    const hint = el('div', 'mvhint', 'Scroll the mouse wheel to zoom, drag to move around \u2022 double-click a story to save it');
-    v.append(stage, min, pill, hint);
-    document.body.appendChild(v);
-    MV = { i, zoom: 1, v, stage, box, img, layer, label };
-    try { if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); } catch (e) { /* stays in the window */ }
-    min.onclick = closeMax;
-    prev.onclick = () => maxGo(-1);
-    next.onclick = () => maxGo(1);
-    box.addEventListener('dblclick', (e) => storyTap(MV.i, box, e));
-    stage.addEventListener('wheel', (e) => { e.preventDefault(); maxZoom(MV.zoom * (e.deltaY < 0 ? 1.18 : 1 / 1.18), e.clientX, e.clientY); }, { passive: false });
-    let pan = null;
-    stage.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; pan = { x: e.clientX, y: e.clientY, l: stage.scrollLeft, t: stage.scrollTop }; stage.classList.add('dragging'); });
-    window.addEventListener('pointermove', MV.move = (e) => { if (pan) { stage.scrollLeft = pan.l - (e.clientX - pan.x); stage.scrollTop = pan.t - (e.clientY - pan.y); } });
-    window.addEventListener('pointerup', MV.up = () => { pan = null; stage.classList.remove('dragging'); });
-    window.addEventListener('resize', MV.resize = () => maxLayout());
-    requestAnimationFrame(() => v.classList.add('on'));
-    maxShow();
+  // The same newspaper, full screen, one page at a time: drag the corner (or ◀ ▶, ← →) and the page curls over as in
+  // the book; the mouse wheel zooms in and out; double-click a story to save it. ⤡ on the page (or Esc) goes back.
+  function enterFull(i) {
+    if (S.full || S.turning || !total()) return;
+    S.full = true;
+    S.spread = false;
+    S.page = Math.max(0, Math.min(total() - 1, i));
+    document.body.classList.add('fullpage');
+    try { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); } catch (e) { /* stays in the window */ }
+    requestAnimationFrame(() => { fitBook(); show(); });
   }
-  async function maxShow() {
-    const m = MV;
-    if (!m) return;
-    const n = total(), sec = sectionOf(m.i);
-    m.label.textContent = 'Page ' + (m.i + 1) + ' of ' + n + (sec ? '  \u2022  ' + sec : '');
-    m.layer.dataset.page = String(m.i);
-    m.layer.textContent = '';
-    m.zoom = 1;
-    const d = await picture(m.i);
-    if (MV !== m) return;
-    if (d) { m.img.onload = () => maxLayout(); m.img.src = d; }
-    loadMarks(m.i, m.layer);
+  function exitFull(fromScreen) {
+    if (!S.full || S.turning) return;
+    S.full = false;
+    document.body.classList.remove('fullpage');
+    try { if (!fromScreen && document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* not full screen */ }
+    S.spread = wide();
+    if (S.spread) S.page -= S.page % 2;
+    requestAnimationFrame(() => { fitBook(); show(); });
   }
-  function maxLayout() {
-    const m = MV;
-    if (!m || !m.img.naturalWidth) return;
-    const W = m.stage.clientWidth, H = m.stage.clientHeight;
-    const fit = Math.min(W / m.img.naturalWidth, H / m.img.naturalHeight) * 0.98;
-    m.box.style.width = Math.round(m.img.naturalWidth * fit * m.zoom) + 'px';
-    m.box.style.height = Math.round(m.img.naturalHeight * fit * m.zoom) + 'px';
-  }
-  function maxZoom(z, cx, cy) {
-    const m = MV;
-    if (!m || !m.img.naturalWidth) return;
-    z = Math.max(1, Math.min(5, z));
-    const r = m.box.getBoundingClientRect();
-    const fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height;      // the point under the mouse stays put
-    m.zoom = z;
-    maxLayout();
-    const r2 = m.box.getBoundingClientRect();
-    m.stage.scrollLeft += (r2.left + fx * r2.width) - cx;
-    m.stage.scrollTop += (r2.top + fy * r2.height) - cy;
-  }
-  function maxGo(dir) {
-    if (!MV) return;
-    const t = MV.i + dir;
-    if (t < 0 || t >= total()) return;
-    MV.i = t;
-    rustle(0.45);
-    maxShow();
-  }
-  function closeMax() {
-    const m = MV;
-    if (!m) return;
-    MV = null;
-    window.removeEventListener('pointermove', m.move);
-    window.removeEventListener('pointerup', m.up);
-    window.removeEventListener('resize', m.resize);
-    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* not full screen */ }
-    m.v.classList.remove('on');
-    setTimeout(() => m.v.remove(), 220);
-    // back in the book at the page that was open full screen (a story saved there shows highlighted)
-    S.page = S.spread ? m.i - (m.i % 2) : m.i;
-    show();
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && S.full) exitFull(true); });
+
+  /** Zoom a page in or out around the mouse (1 = the whole page; up to 4 times). */
+  function zoomTo(sheet, z, e) {
+    const pin = sheet.querySelector('.npin');
+    if (!pin) return;
+    const before = sheet.getBoundingClientRect();
+    const pr = pin.getBoundingClientRect();
+    const fx = (e.clientX - pr.left) / pr.width, fy = (e.clientY - pr.top) / pr.height;   // the point under the mouse stays put
+    z = Math.max(1, Math.min(4, z));
+    sheet.dataset.z = String(z);
+    if (z <= 1.01) { sheet.classList.remove('zoom'); pin.style.width = ''; return; }
+    sheet.classList.add('zoom');
+    pin.style.width = (z * 100) + '%';
+    const nr = pin.getBoundingClientRect();
+    sheet.scrollLeft += (nr.left + fx * nr.width) - e.clientX;
+    sheet.scrollTop += (nr.top + fy * nr.height) - e.clientY;
+    void before;
   }
 
   // ---------------------------------------------------------------- ✂ saved stories
@@ -410,7 +360,7 @@
   }
 
   // ---------------------------------------------------------------- the book
-  function wide() { return window.innerWidth > window.innerHeight * 1.05 && window.innerWidth >= 1000; }
+  function wide() { if (S.full) return false; return window.innerWidth > window.innerHeight * 1.05 && window.innerWidth >= 1000; }
   function fitBook() {
     const t = $('table'), cs = getComputedStyle(t);
     const W = t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
@@ -427,16 +377,24 @@
     const sheet = el('div', 'npage');
     if (i >= total()) { sheet.classList.add('blank'); return sheet; }
     const wait = el('div', 'wait', 'Page ' + (i + 1) + ' \u2022 bringing it in\u2026');
+    const pin = el('div', 'npin');
     const img = el('img');
     img.alt = 'Page ' + (i + 1);
     img.draggable = false;
     const marks = el('div', 'marks');
     marks.dataset.page = String(i);
-    const mx = el('button', 'maxbtn', '\u2922');
-    mx.title = 'Show this page full screen';
+    const mx = el('button', 'maxbtn', S.full ? '\u2921' : '\u2922');
+    mx.title = S.full ? 'Back to the newspaper (Esc)' : 'Show this page full screen';
     mx.addEventListener('pointerdown', (e) => e.stopPropagation());
-    mx.onclick = (e) => { e.stopPropagation(); if (!S.turning) openMax(i); };
-    sheet.append(wait, img, marks, mx);
+    mx.addEventListener('dblclick', (e) => e.stopPropagation());
+    mx.onclick = (e) => { e.stopPropagation(); if (S.turning) return; if (S.full) exitFull(); else enterFull(i); };
+    pin.append(img, marks);
+    sheet.append(wait, pin, mx);
+    sheet.addEventListener('wheel', (e) => {
+      if (S.turning || !img.naturalWidth) return;
+      e.preventDefault();
+      zoomTo(sheet, Number(sheet.dataset.z || 1) * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e);
+    }, { passive: false });
     loadMarks(i, marks);
     const d = pics.get(i);
     if (d) { img.src = d; wait.remove(); } else {
@@ -530,7 +488,7 @@
     const W = b.clientWidth, H = b.clientHeight;
     const forward = target > S.page;
     const cur = b.firstChild;
-    cur.querySelectorAll('.npage.zoom').forEach((z) => z.classList.remove('zoom'));
+    cur.querySelectorAll('.npage.zoom').forEach((z) => { z.classList.remove('zoom'); z.dataset.z = '1'; const n = z.querySelector('.npin'); if (n) n.style.width = ''; });
     const tgt = npHolder(target);
     const front = forward ? cur : tgt, under = forward ? tgt : cur;
     b.textContent = '';
@@ -883,7 +841,7 @@
     $('about').textContent = 'The Telegraph, exactly as it was printed, from the paper\u2019s own e-paper (main paper only). '
       + 'Every other newspaper (\u{1F4F0}) is a replica: the app reads the paper\u2019s own website in a hidden window and sets it '
       + 'as printed pages, using only what the website shows for free. Drag the edge of a page '
-      + '(or click \u25B6, or press \u2192) to turn it. Click \u2922 on a page to see it full screen (scroll to zoom, drag to move around). '
+      + '(or click \u25B6, or press \u2192) to turn it. Scroll the mouse wheel on a page to zoom in, and drag to move around. Click \u2922 on a page to read it full screen (it turns the same way; \u2921 or Esc goes back). '
       + 'Double-click a story to save it: it is highlighted, and kept in \u{1F4DA} My papers \u203A Saved stories; double-click it again to unsave it. '
       + 'Version ' + i.version + '.';
     $('prev').onclick = () => turn(-1);
@@ -909,16 +867,15 @@
     window.addEventListener('pointerup', up);
     document.addEventListener('keydown', (e) => {
       if (CV) { if (e.key === 'Escape') closeClip(); return; }
-      if (MV) {
-        if (e.key === 'Escape') closeMax();
-        else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); maxGo(1); }
-        else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); maxGo(-1); }
+      if (S.full && e.key === 'Escape' && !document.querySelector('.pop:not([hidden])')) {
+        if (document.querySelector('.npage.zoom')) document.querySelectorAll('.npage.zoom').forEach((z) => zoomTo(z, 1, { clientX: 0, clientY: 0 }));
+        else exitFull();
         return;
       }
       if (!document.querySelector('.pop:not([hidden])')) {
         if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); turn(1); }
         else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); turn(-1); }
-        else if (e.key === 'Escape') document.querySelectorAll('.npage.zoom').forEach((z) => z.classList.remove('zoom'));
+        else if (e.key === 'Escape') document.querySelectorAll('.npage.zoom').forEach((z) => zoomTo(z, 1, { clientX: 0, clientY: 0 }));
       } else if (e.key === 'Escape') document.querySelectorAll('.pop:not([hidden])').forEach((p) => closePop(p.id));
       if (e.key === 'Escape' && !$('drawer').hidden) closeMenu();
     });

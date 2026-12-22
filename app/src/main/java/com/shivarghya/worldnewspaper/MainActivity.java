@@ -1439,9 +1439,15 @@ public class MainActivity extends Activity {
 
     private int maxPage;
 
-    /** ⤢ One page full screen: pinch to zoom, ◀ ▶ for the pages before and after, double-tap a story to save it. ⤡ goes back. */
+    /**
+     * ⤢ One page full screen: the same newspaper, one page at a time, filling the screen. Drag the corner or tap ◀ ▶ and
+     * the page curls over as in the book; pinch to zoom; double-tap a story to save it. ⤡ on the page goes back.
+     */
     private void showMax(Epaper.Issue is, int start) {
         maxPage = Math.max(0, Math.min(is.pages.size() - 1, start));
+        TextView label = text("", 14, 0xFFFFFFFF, true);
+        label.setPadding(dp(10), 0, dp(10), 0);
+        PaperBook[] full = new PaperBook[1];
         FrameLayout L = openFull(() -> {
             if (book != null && issue == is) {
                 int was = book.page();
@@ -1449,42 +1455,46 @@ public class MainActivity extends Activity {
                 if (book.page() == was) book.refresh();      // a story saved full screen shows highlighted in the book too
             }
         });
-        ZoomPage zp = new ZoomPage(this, dark ? 0xFF2A2925 : 0xFFF4F1EA, SUB2);
-        L.addView(zp, new FrameLayout.LayoutParams(-1, -1));
-        TextView min = fullButton("\u2921", "Back to the newspaper", v -> closeFull());
-        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(50), dp(50));
-        mp.gravity = Gravity.TOP | Gravity.END;
-        mp.setMargins(0, dp(16), dp(16), 0);
-        L.addView(min, mp);
+        full[0] = new PaperBook(this, new PaperBook.Host() {
+            @Override
+            public void load(int i, ZoomPage into) { loadPage(is, i, into, openSeq); }
+
+            @Override
+            public void moved(int page, boolean spread) {
+                maxPage = page;
+                String sec = sectionOf(is, page);
+                label.setText("Page " + (page + 1) + " of " + is.pages.size() + (sec.isEmpty() ? "" : "  \u2022  " + sec));
+                for (int k = 1; k <= 2; k++) if (page + k < is.pages.size()) warm(is, page + k);
+                if (page > 0) warm(is, page - 1);
+            }
+
+            @Override
+            public void maximize(int page) { closeFull(); }
+
+            @Override
+            public void doubleTap(int page, ZoomPage view, float fx, float fy) { storyTap(is, page, view, fx, fy); }
+        }, is.pages.size(), maxPage, 1625f / 2513f, dark, true);
+        full[0].setCorner("\u2921", "Back to the newspaper from page %d");
+        L.addView(full[0], new FrameLayout.LayoutParams(-1, -1));
         LinearLayout pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setBackground(round(0xA6000000, 26));
         pill.setPadding(dp(6), dp(4), dp(6), dp(4));
-        pill.setElevation(dp(6));
-        TextView label = text("", 14, 0xFFFFFFFF, true);
-        label.setPadding(dp(10), 0, dp(10), 0);
-        Runnable show = () -> {
-            zp.setBitmap(null);
-            zp.setMarks(null);
-            zp.setNote("Page " + (maxPage + 1) + " \u2022 bringing it in\u2026");
-            loadPage(is, maxPage, zp, openSeq);
-            String sec = sectionOf(is, maxPage);
-            label.setText("Page " + (maxPage + 1) + " of " + is.pages.size() + (sec.isEmpty() ? "" : "  \u2022  " + sec));
-        };
+        pill.setElevation(dp(10));
         TextView prev = text("\u25C0", 18, 0xFFFFFFFF, true);
         TextView next = text("\u25B6", 18, 0xFFFFFFFF, true);
         for (TextView t : new TextView[]{prev, next}) { t.setPadding(dp(14), dp(8), dp(14), dp(8)); t.setGravity(Gravity.CENTER); }
-        prev.setOnClickListener(v -> { if (maxPage > 0) { maxPage--; PaperBook.rustle(0.45f); show.run(); } });
-        next.setOnClickListener(v -> { if (maxPage + 1 < is.pages.size()) { maxPage++; PaperBook.rustle(0.45f); show.run(); } });
+        prev.setContentDescription("Page before");
+        next.setContentDescription("Page after");
+        prev.setOnClickListener(v -> full[0].turn(-1));          // the page curls back, with its sound
+        next.setOnClickListener(v -> full[0].turn(1));           // the page curls over, with its sound
         pill.addView(prev);
         pill.addView(label);
         pill.addView(next);
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(-2, -2);
         pp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        pp.bottomMargin = dp(18);
+        pp.bottomMargin = dp(14);
         L.addView(pill, pp);
-        zp.setOnDouble((fx, fy) -> storyTap(is, maxPage, zp, fx, fy));
-        show.run();
     }
 
     /** A saved story: its headline, where it came from, and every part of it (pictures and all). Tap a part to zoom. */

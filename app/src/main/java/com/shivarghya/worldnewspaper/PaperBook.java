@@ -52,8 +52,7 @@ final class PaperBook extends FrameLayout {
     /** The rustle of a sheet of newsprint going over, a little different each time, as with real paper. */
     static void rustle(float volume) {
         if (!sound || pool == null) return;
-        float rate = 0.93f + (float) Math.random() * 0.14f;
-        pool.play(soundId, volume, volume, 1, 0, rate);
+        pool.play(soundId, volume, volume, 1, 0, 1f);                 // its natural speed: the smoothest sound
     }
 
     private final Activity act;
@@ -70,9 +69,18 @@ final class PaperBook extends FrameLayout {
     private final int total;
     /** Width / height of a printed page. */
     private final float aspect;
+    /** One page at a time, even on a wide screen (the page full screen). */
+    private final boolean single;
+    /** The button at the top corner of each page: ⤢ (full screen), or ⤡ (back) when the book is full screen. */
+    private String cornerText = "\u2922", cornerWhat = "Show page %d full screen";
 
     PaperBook(Activity a, Host host, int total, int start, float aspect, boolean dark) {
+        this(a, host, total, start, aspect, dark, false);
+    }
+
+    PaperBook(Activity a, Host host, int total, int start, float aspect, boolean dark, boolean single) {
         super(a);
+        this.single = single;
         this.act = a;
         this.host = host;
         this.total = Math.max(1, total);
@@ -120,6 +128,7 @@ final class PaperBook extends FrameLayout {
 
     /** Two pages side by side on a wide screen (tablet in landscape, a foldable opened flat). */
     private boolean wide() {
+        if (single) return false;
         android.content.res.Configuration c = act.getResources().getConfiguration();
         return c.screenWidthDp > c.screenHeightDp && c.screenWidthDp >= 600;
     }
@@ -132,6 +141,13 @@ final class PaperBook extends FrameLayout {
         if (spread) page -= page % 2;
         showStill();
         book.requestLayout();
+    }
+
+    /** The corner button of each page: its sign and what it does (for a screen reader; %d is the page number). */
+    void setCorner(String text, String what) {
+        cornerText = text;
+        cornerWhat = what;
+        updateButtons();
     }
 
     /** Shows a page at once, without turning (coming back from the full-screen page). */
@@ -223,11 +239,11 @@ final class PaperBook extends FrameLayout {
             int idx = page + k;
             if (idx < total) {
                 TextView b = new TextView(act);
-                b.setText("\u2922");
+                b.setText(cornerText);
                 b.setTextColor(0xFFFFFFFF);
                 b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
                 b.setGravity(Gravity.CENTER);
-                b.setContentDescription("Show page " + (idx + 1) + " full screen");
+                b.setContentDescription(String.format(java.util.Locale.US, cornerWhat, idx + 1));
                 GradientDrawable g = new GradientDrawable();
                 g.setShape(GradientDrawable.OVAL);
                 g.setColor(0x99000000);

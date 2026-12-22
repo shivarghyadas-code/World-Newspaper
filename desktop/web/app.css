@@ -32,8 +32,10 @@ body.dark .icon img { filter: invert(1); }
 .npage .wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--sub); font-size: 15px; }
 .npspine { position: absolute; top: 0; bottom: 0; left: 50%; width: 26px; margin-left: -13px; pointer-events: none; background: linear-gradient(to right, rgba(0,0,0,0), rgba(0,0,0,.25), rgba(0,0,0,0)); }
 /* reading the small print: the page grows and you drag it around */
+.npage .npin { position: absolute; inset: 0; }
 .npage.zoom { overflow: auto; cursor: grab; }
-.npage.zoom img { position: static; width: 260%; height: auto; max-width: none; }
+.npage.zoom .npin { position: relative; inset: auto; height: auto; }
+.npage.zoom .npin img { position: static; width: 100%; height: auto; max-width: none; }
 .npage.zoom.dragging { cursor: grabbing; }
 
 /* the curl */
@@ -154,3 +156,11 @@ select, input[type=date] { font: inherit; padding: 6px 8px; border-radius: 10px;
 .clipcol img.big { width: 190%; max-width: none; margin-left: -45%; cursor: zoom-out; }
 label.check { display: flex; align-items: center; justify-content: space-between; }
 label.check input { width: 18px; height: 18px; }
+
+/* ⤢ one page full screen: the book fills the screen; the page counter and ◀ ▶ float at the bottom */
+body.fullpage #bar { display: none; }
+body.fullpage #table { padding: 8px 8px 8px; }
+body.fullpage #foot { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; gap: 6px; padding: 4px 6px; border-radius: 28px; background: rgba(0,0,0,.62); box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+body.fullpage #foot .mid { flex: none; padding: 0 12px; white-space: nowrap; }
+body.fullpage #foot .turn { width: 40px; height: 40px; background: transparent; }
+body.fullpage #progress { display: none; }
