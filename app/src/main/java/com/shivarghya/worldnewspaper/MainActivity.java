@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         Motion.init(this);
         pr = getSharedPreferences("paper", MODE_PRIVATE);
+        PaperBook.sound = pr.getBoolean("sound", true);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);   // the volume keys set the page-turn sound
         catalog = loadCatalog();
         paperId = pr.getString("paper", TELEGRAPH);
         if (paper(paperId) == null) paperId = TELEGRAPH;
@@ -126,6 +128,7 @@ public class MainActivity extends Activity {
         BAR = dark ? 0xE61C1B19 : 0xF2FBF7EC;
         INK = dark ? 0xFFEAE5D8 : 0xFF1A1A1A;
         SUB2 = dark ? 0xFFA8A296 : 0xFF5B5549;
+        if (fullLayer != null || zoomLayer != null) { fullLayer = null; fullClosed = null; zoomLayer = null; bars(true); }
         Window w = getWindow();
         w.setStatusBarColor(TABLE);
         w.setNavigationBarColor(TABLE);
@@ -401,6 +404,15 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (zoomLayer != null) {
+            root.removeView(zoomLayer);
+            zoomLayer = null;
+            return;
+        }
+        if (fullLayer != null) {
+            closeFull();
+            return;
+        }
         if (drawerLayer != null) {
             closeMenu(null);
             return;
@@ -657,6 +669,9 @@ public class MainActivity extends Activity {
         }
         shelf.sort((a, b) -> b[1].compareTo(a[1]) != 0 ? b[1].compareTo(a[1]) : a[0].compareTo(b[0]));
         LinearLayout c = column();
+        int nStories = Stories.all(this).size();
+        c.addView(popRow("\u2702  Saved stories", nStories == 0 ? "none yet" : nStories + (nStories == 1 ? " story" : " stories"), false,
+                () -> closePop(() -> showStories(anchor))));
         if (shelf.isEmpty()) {
             TextView none = text("No papers are kept on the tablet yet.\n\nOpen a newspaper and it is kept here.", 15, SUB2, false);
             none.setPadding(dp(16), dp(10), dp(16), dp(16));
@@ -913,6 +928,12 @@ public class MainActivity extends Activity {
 
             @Override
             public void moved(int page, boolean spread) { pageMoved(is, page, spread); }
+
+            @Override
+            public void maximize(int page) { showMax(is, page); }
+
+            @Override
+            public void doubleTap(int page, ZoomPage view, float fx, float fy) { storyTap(is, page, view, fx, fy); }
         }, is.pages.size(), start, 1625f / 2513f, dark);
         bookBox.addView(book, new FrameLayout.LayoutParams(-1, -1));
         bringAll(is, seq);
@@ -975,6 +996,7 @@ public class MainActivity extends Activity {
 
     /** Puts page i into the view: at once when it is ready, otherwise as soon as it has arrived. */
     private void loadPage(Epaper.Issue is, int i, ZoomPage into, int seq) {
+        applyMarks(is, i, into);
         Bitmap b = mem.get(key(is, i));
         if (b != null && !b.isRecycled()) {
             into.setBitmap(b);
@@ -1092,6 +1114,13 @@ public class MainActivity extends Activity {
             })));
         }
         c.addView(popRow("\uD83D\uDCC4  Save this paper as PDF", "", false, () -> closePop(this::askPdf)));
+        c.addView(popRow((PaperBook.sound ? "\uD83D\uDD0A" : "\uD83D\uDD07") + "  Page-turn sound", PaperBook.sound ? "On" : "Off", false, () -> {
+            PaperBook.sound = !PaperBook.sound;
+            pr.edit().putBoolean("sound", PaperBook.sound).apply();
+            if (PaperBook.sound) PaperBook.rustle(0.9f);
+            closePop(null);
+            Toast.makeText(this, "Page-turn sound " + (PaperBook.sound ? "on" : "off"), Toast.LENGTH_SHORT).show();
+        }));
         c.addView(popRow("\uD83C\uDF17  Look", themeNames[Math.max(0, java.util.Arrays.asList(themes).indexOf(theme))], false, () -> closePop(() ->
                 popChoice(anchor, "Look", themeNames, java.util.Arrays.asList(themes).indexOf(theme), k -> {
                     pr.edit().putString("theme", themes[k]).apply();
@@ -1115,7 +1144,9 @@ public class MainActivity extends Activity {
         TextView about = text("The Telegraph, exactly as it was printed, from the paper's own e-paper (main paper only). "
                 + "Every other newspaper (\uD83D\uDCF0) is a replica: the app reads the paper's own website in a hidden browser and sets it "
                 + "as printed pages, using only what the website shows for free.\n\nDrag the edge of a page, or tap \u25B6, to turn it. "
-                + "Pinch or double-tap a page to read the small print. Turn the tablet sideways to see two pages side by side.\n\nVersion "
+                + "Pinch a page to read the small print, or tap \u2922 on a page to see it full screen. Double-tap a story to save it "
+                + "(it is highlighted, and kept in \uD83D\uDCDA My papers \u203A Saved stories); double-tap it again to unsave it. "
+                + "Turn the tablet sideways to see two pages side by side.\n\nVersion "
                 + versionName(), 12.5f, SUB2, false);
         about.setPadding(dp(16), dp(14), dp(16), dp(4));
         about.setLineSpacing(0, 1.25f);
@@ -1213,4 +1244,312 @@ public class MainActivity extends Activity {
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
+
+    // ------------------------------------------------------------------ ✂ double-tap a story: highlight it and save it
+
+    /** The saved stories of a page, shown highlighted on it. */
+    private void applyMarks(Epaper.Issue is, int i, ZoomPage into) {
+        if (i < 0 || i >= is.pages.size()) return;
+        Epaper.Page p = is.pages.get(i);
+        decode.execute(() -> {
+            List<android.graphics.RectF[]> m = Stories.marks(this, is, p);
+            h.post(() -> into.setMarks(m));
+        });
+    }
+
+    /** A double-tap on a page: the story there is saved (highlighted, with a line round it), or unsaved if it was. */
+    private void storyTap(Epaper.Issue is, int i, ZoomPage view, float fx, float fy) {
+        if (i < 0 || i >= is.pages.size()) return;
+        Epaper.Page p = is.pages.get(i);
+        decode.execute(() -> {
+            List<Stories.Story> list = Stories.onPage(this, is, p, true);
+            Stories.Story st = Stories.at(list, fx, fy);
+            if (st == null) {
+                String why = !list.isEmpty() ? "Double-tap on a story (its headline, text or picture) to save it."
+                        : is.edition.replica() ? "Stories can be saved from replicas made from now on. Make today's replica again (\u2699) to save from this one."
+                        : "Could not read where the stories are on this page. Check the internet and try again.";
+                h.post(() -> Toast.makeText(this, why, Toast.LENGTH_LONG).show());
+                return;
+            }
+            if (Stories.saved(this, is, st.id)) {
+                Stories.unsave(this, is, st.id);
+                List<android.graphics.RectF[]> m = Stories.marks(this, is, p);
+                h.post(() -> {
+                    view.setMarks(m);
+                    remarkOthers(is, view);
+                    Toast.makeText(this, "Removed from saved stories", Toast.LENGTH_SHORT).show();
+                });
+                return;
+            }
+            try {
+                Stories.save(this, is, st, i);
+                List<android.graphics.RectF[]> m = Stories.marks(this, is, p);
+                h.post(() -> {
+                    view.setMarks(m);
+                    view.flash(st.boxes);
+                    remarkOthers(is, view);
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    Toast.makeText(this, "\u2702 Story saved \u2022 \uD83D\uDCDA My papers \u203A Saved stories", Toast.LENGTH_SHORT).show();
+                });
+            } catch (IOException | RuntimeException e) {
+                h.post(() -> Toast.makeText(this, "The story could not be saved: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    /** The other page lying open (a story can go on over the page): its saved stories highlighted again. */
+    private void remarkOthers(Epaper.Issue is, ZoomPage tapped) {
+        if (book == null || issue != is) return;
+        book.eachPage((idx, z) -> { if (z != tapped) applyMarks(is, idx, z); });
+    }
+
+    /** ✂ Saved stories: every story your sir saved, newest first. */
+    private void showStories(View anchor) {
+        List<Stories.Clip> all = Stories.all(this);
+        LinearLayout c = column();
+        if (all.isEmpty()) {
+            TextView none = text("No stories saved yet.\n\nDouble-tap a story on any page of a paper: it is highlighted, and saved here "
+                    + "with its pictures. Double-tap it again to unsave it.", 15, SUB2, false);
+            none.setPadding(dp(16), dp(10), dp(16), dp(16));
+            c.addView(none);
+            pop(anchor, "\u2702 Saved stories", c, 520);
+            return;
+        }
+        for (Stories.Clip k : all) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(10), dp(8));
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackgroundColor(dark ? 0xFF2A2925 : 0xFFF4F1EA);
+            row.addView(iv, new LinearLayout.LayoutParams(dp(92), dp(72)));
+            LinearLayout words = new LinearLayout(this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.setPadding(dp(12), 0, 0, 0);
+            TextView t = text(k.title, 14.5f, INK, true);
+            t.setMaxLines(2);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(t);
+            words.addView(text(k.paper + " \u2022 " + pretty(k.day) + (k.pages.isEmpty() ? "" : " \u2022 page " + k.pages), 12, SUB2, false));
+            row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080), null, round(0x00FFFFFF, 12)));
+            row.setOnClickListener(v -> closePop(() -> showClip(k)));
+            row.setOnLongClickListener(v -> {
+                closePop(() -> popConfirm(null, "Delete the saved story \u201C" + k.title + "\u201D?", "Delete", () -> {
+                    Stories.delete(k);
+                    mem.evictAll();
+                    Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+                }));
+                return true;
+            });
+            File first = k.part(1);
+            decode.execute(() -> {
+                Bitmap b = small(first, dp(184));
+                if (b != null) h.post(() -> iv.setImageBitmap(b));
+            });
+            c.addView(row);
+        }
+        TextView note = text("Tap a story to read it. Hold it to delete it.", 12.5f, SUB2, false);
+        note.setPadding(dp(12), dp(10), dp(12), dp(4));
+        c.addView(note);
+        pop(anchor, "\u2702 Saved stories  (" + all.size() + ")", c, 620);
+    }
+
+    /** A picture from the tablet, at about the width given. */
+    private static Bitmap small(File f, int width) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getPath(), o);
+        if (o.outWidth <= 0) return null;
+        int sample = 1;
+        while (o.outWidth / (sample * 2) >= width) sample *= 2;
+        o = new BitmapFactory.Options();
+        o.inSampleSize = sample;
+        return BitmapFactory.decodeFile(f.getPath(), o);
+    }
+
+    private FrameLayout fullLayer;
+    private Runnable fullClosed;
+
+    /** A full-screen sheet over everything (the page full screen, a saved story), the tablet's bars hidden. */
+    private FrameLayout openFull(Runnable onClose) {
+        closeFullNow();
+        FrameLayout L = new FrameLayout(this);
+        L.setBackgroundColor(dark ? 0xFF0B0B0A : 0xFF24221F);
+        L.setClickable(true);
+        root.addView(L, new FrameLayout.LayoutParams(-1, -1));
+        fullLayer = L;
+        fullClosed = onClose;
+        bars(false);
+        L.setAlpha(0f);
+        L.setScaleX(0.96f);
+        L.setScaleY(0.96f);
+        L.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ms(240)).start();
+        return L;
+    }
+
+    private void closeFull() {
+        if (fullLayer == null) return;
+        FrameLayout L = fullLayer;
+        Runnable after = fullClosed;
+        fullLayer = null;
+        fullClosed = null;
+        bars(true);
+        L.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(Motion.ms(200)).withEndAction(() -> root.removeView(L)).start();
+        if (after != null) after.run();
+    }
+
+    private void closeFullNow() {
+        if (fullLayer != null) root.removeView(fullLayer);
+        fullLayer = null;
+        fullClosed = null;
+    }
+
+    /** The tablet's status and navigation bars: hidden for full screen (a swipe from the edge shows them for a moment). */
+    private void bars(boolean show) {
+        Window w = getWindow();
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = w.getInsetsController();
+            if (c == null) return;
+            if (show) c.show(android.view.WindowInsets.Type.systemBars());
+            else {
+                c.hide(android.view.WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            //noinspection deprecation
+            w.getDecorView().setSystemUiVisibility(show ? 0 : View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
+    /** A round button on a full-screen sheet. */
+    private TextView fullButton(String s, String what, View.OnClickListener l) {
+        TextView b = text(s, 20, 0xFFFFFFFF, true);
+        b.setGravity(Gravity.CENTER);
+        b.setContentDescription(what);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0xA6000000);
+        b.setBackground(g);
+        b.setElevation(dp(6));
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private int maxPage;
+
+    /** ⤢ One page full screen: pinch to zoom, ◀ ▶ for the pages before and after, double-tap a story to save it. ⤡ goes back. */
+    private void showMax(Epaper.Issue is, int start) {
+        maxPage = Math.max(0, Math.min(is.pages.size() - 1, start));
+        FrameLayout L = openFull(() -> {
+            if (book != null && issue == is) {
+                int was = book.page();
+                book.goTo(maxPage);
+                if (book.page() == was) book.refresh();      // a story saved full screen shows highlighted in the book too
+            }
+        });
+        ZoomPage zp = new ZoomPage(this, dark ? 0xFF2A2925 : 0xFFF4F1EA, SUB2);
+        L.addView(zp, new FrameLayout.LayoutParams(-1, -1));
+        TextView min = fullButton("\u2921", "Back to the newspaper", v -> closeFull());
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(50), dp(50));
+        mp.gravity = Gravity.TOP | Gravity.END;
+        mp.setMargins(0, dp(16), dp(16), 0);
+        L.addView(min, mp);
+        LinearLayout pill = new LinearLayout(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(round(0xA6000000, 26));
+        pill.setPadding(dp(6), dp(4), dp(6), dp(4));
+        pill.setElevation(dp(6));
+        TextView label = text("", 14, 0xFFFFFFFF, true);
+        label.setPadding(dp(10), 0, dp(10), 0);
+        Runnable show = () -> {
+            zp.setBitmap(null);
+            zp.setMarks(null);
+            zp.setNote("Page " + (maxPage + 1) + " \u2022 bringing it in\u2026");
+            loadPage(is, maxPage, zp, openSeq);
+            String sec = sectionOf(is, maxPage);
+            label.setText("Page " + (maxPage + 1) + " of " + is.pages.size() + (sec.isEmpty() ? "" : "  \u2022  " + sec));
+        };
+        TextView prev = text("\u25C0", 18, 0xFFFFFFFF, true);
+        TextView next = text("\u25B6", 18, 0xFFFFFFFF, true);
+        for (TextView t : new TextView[]{prev, next}) { t.setPadding(dp(14), dp(8), dp(14), dp(8)); t.setGravity(Gravity.CENTER); }
+        prev.setOnClickListener(v -> { if (maxPage > 0) { maxPage--; PaperBook.rustle(0.55f); show.run(); } });
+        next.setOnClickListener(v -> { if (maxPage + 1 < is.pages.size()) { maxPage++; PaperBook.rustle(0.55f); show.run(); } });
+        pill.addView(prev);
+        pill.addView(label);
+        pill.addView(next);
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(-2, -2);
+        pp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        pp.bottomMargin = dp(18);
+        L.addView(pill, pp);
+        zp.setOnDouble((fx, fy) -> storyTap(is, maxPage, zp, fx, fy));
+        show.run();
+    }
+
+    /** A saved story: its headline, where it came from, and every part of it (pictures and all). Tap a part to zoom. */
+    private void showClip(Stories.Clip k) {
+        FrameLayout L = openFull(null);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(dp(18), dp(22), dp(18), dp(40));
+        TextView t = text(k.title, 22, 0xFFF4F1EA, true);
+        t.setPadding(dp(4), 0, dp(70), dp(4));
+        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        TextView src = text(k.paper + " \u2022 " + pretty(k.day) + (k.pages.isEmpty() ? "" : " \u2022 page " + k.pages), 13, 0xFFB8B2A6, false);
+        src.setPadding(dp(4), 0, 0, dp(14));
+        col.addView(src, new LinearLayout.LayoutParams(-1, -2));
+        int width = Math.min(root.getWidth() - dp(36), dp(900));
+        for (int n = 1; n <= k.parts; n++) {
+            File f = k.part(n);
+            if (!f.exists()) continue;
+            ImageView iv = new ImageView(this);
+            iv.setAdjustViewBounds(true);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setBackgroundColor(0xFFF4F1EA);
+            iv.setElevation(dp(3));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, -2);
+            lp.bottomMargin = dp(14);
+            col.addView(iv, lp);
+            iv.setOnClickListener(v -> zoomPart(f));
+            decode.execute(() -> {
+                Bitmap b = small(f, Math.round(width * 1.5f));
+                if (b != null) h.post(() -> iv.setImageBitmap(b));
+            });
+        }
+        TextView hint = text("Tap a part to zoom in.", 12.5f, 0xFFB8B2A6, false);
+        col.addView(hint);
+        sv.addView(col);
+        L.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        TextView x = fullButton("\u2715", "Close", v -> closeFull());
+        FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(dp(50), dp(50));
+        xp.gravity = Gravity.TOP | Gravity.END;
+        xp.setMargins(0, dp(16), dp(16), 0);
+        L.addView(x, xp);
+    }
+
+    /** One part of a saved story, full screen, to pinch and read the small print. */
+    private void zoomPart(File f) {
+        FrameLayout L = new FrameLayout(this);
+        L.setBackgroundColor(0xF2000000);
+        L.setClickable(true);
+        ZoomPage zp = new ZoomPage(this, 0xFF000000, 0xFFB8B2A6);
+        zp.setNote("Bringing it in\u2026");
+        L.addView(zp, new FrameLayout.LayoutParams(-1, -1));
+        TextView x = fullButton("\u2715", "Close", v -> root.removeView(L));
+        FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(dp(50), dp(50));
+        xp.gravity = Gravity.TOP | Gravity.END;
+        xp.setMargins(0, dp(16), dp(16), 0);
+        L.addView(x, xp);
+        root.addView(L, new FrameLayout.LayoutParams(-1, -1));
+        zoomLayer = L;
+        decode.execute(() -> {
+            Bitmap b = small(f, 2400);
+            h.post(() -> { if (b != null) zp.setBitmap(b); });
+        });
+    }
+
+    private FrameLayout zoomLayer;
 }

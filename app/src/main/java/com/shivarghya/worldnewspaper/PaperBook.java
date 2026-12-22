@@ -4,18 +4,23 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
 import android.os.SystemClock;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 /**
  * The newspaper on the table: the printed pages, exactly as printed. Drag the edge of a page with a finger (or tap ▶)
  * and it curls over like paper; the back of the sheet shows the print faintly through. On a wide screen (the Samsung Tab
  * in landscape) two pages lie side by side like an open newspaper, and the right-hand page turns over onto the left.
- * Pinch or double-tap a page to read the small print.
+ * Pinch a page to read the small print; double-tap a story to save it; ⤢ on a page opens it full screen. Each turn
+ * sounds like a sheet of newsprint going over.
  */
 final class PaperBook extends FrameLayout {
 
@@ -24,6 +29,31 @@ final class PaperBook extends FrameLayout {
         void load(int i, ZoomPage into);
         /** The page shown changed (to update "Page 3 of 68"). */
         void moved(int page, boolean spread);
+        /** ⤢ on a page: show it full screen. */
+        void maximize(int page);
+        /** A double-tap on a page, at (fx, fy) in fractions of the page: highlight and save the story there. */
+        void doubleTap(int page, ZoomPage view, float fx, float fy);
+    }
+
+    // ------------------------------------------------------------------ the sound of a page turning
+
+    /** Page-turn sound on or off (Settings). */
+    static boolean sound = true;
+    private static SoundPool pool;
+    private static int soundId;
+
+    static void initSound(android.content.Context c) {
+        if (pool != null) return;
+        pool = new SoundPool.Builder().setMaxStreams(3).setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
+        soundId = pool.load(c.getApplicationContext(), R.raw.page_turn, 1);
+    }
+
+    /** The rustle of a sheet of newsprint going over, a little different each time, as with real paper. */
+    static void rustle(float volume) {
+        if (!sound || pool == null) return;
+        float rate = 0.93f + (float) Math.random() * 0.14f;
+        pool.play(soundId, volume, volume, 1, 0, rate);
     }
 
     private final Activity act;
@@ -32,6 +62,8 @@ final class PaperBook extends FrameLayout {
     private final float dens;
     private final int PAPER;
     private final FrameLayout book;
+    /** The ⤢ buttons, one at the top corner of each page on the table. */
+    private final FrameLayout buttons;
     private int page;
     private boolean spread;
     private boolean turning;
@@ -60,13 +92,20 @@ final class PaperBook extends FrameLayout {
             }
         };
         book.setElevation(dp(6));
+        initSound(a);
         LayoutParams lp = new LayoutParams(-1, -1);
         lp.gravity = Gravity.CENTER;
         FrameLayout table = new FrameLayout(a);
         table.setPadding(dp(10), dp(6), dp(10), dp(10));
+        // the book, and over it (exactly its size) the ⤢ buttons of its pages
+        FrameLayout shape = new FrameLayout(a);
+        shape.addView(book, new LayoutParams(-2, -2));
+        buttons = new FrameLayout(a);
+        buttons.setElevation(dp(8));
+        shape.addView(buttons, new LayoutParams(-1, -1));
         LayoutParams blp = new LayoutParams(-2, -2);
         blp.gravity = Gravity.CENTER;
-        table.addView(book, blp);
+        table.addView(shape, blp);
         addView(table, lp);
         spread = wide();
         page = spread ? start - (start % 2) : start;
@@ -93,6 +132,33 @@ final class PaperBook extends FrameLayout {
         if (spread) page -= page % 2;
         showStill();
         book.requestLayout();
+    }
+
+    /** Shows a page at once, without turning (coming back from the full-screen page). */
+    void goTo(int target) {
+        if (turning || target < 0 || target >= total) return;
+        int t = spread ? target - (target % 2) : target;
+        if (t == page) return;
+        page = t;
+        showStill();
+    }
+
+    /** Every page lying open on the table, with its number (to highlight a story saved on the facing page too). */
+    void eachPage(java.util.function.BiConsumer<Integer, ZoomPage> f) {
+        if (still != null) eachPage(still, f);
+    }
+
+    private static void eachPage(View v, java.util.function.BiConsumer<Integer, ZoomPage> f) {
+        if (v instanceof ZoomPage && v.getTag() instanceof Integer) f.accept((Integer) v.getTag(), (ZoomPage) v);
+        else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int k = 0; k < g.getChildCount(); k++) eachPage(g.getChildAt(k), f);
+        }
+    }
+
+    /** Lays the pages on the table out again (to show a story just saved highlighted). */
+    void refresh() {
+        if (!turning) showStill();
     }
 
     /** Opens straight at a page (from the list of sections). */
@@ -143,6 +209,38 @@ final class PaperBook extends FrameLayout {
 
     private void updateBar() {
         host.moved(page, spread);
+        updateButtons();
+    }
+
+    /** ⤢ at the top corner of each page on the table. */
+    private void updateButtons() {
+        buttons.removeAllViews();
+        buttons.setVisibility(VISIBLE);
+        LinearLayout row = new LinearLayout(act);
+        int n = spread ? 2 : 1;
+        for (int k = 0; k < n; k++) {
+            FrameLayout cell = new FrameLayout(act);
+            int idx = page + k;
+            if (idx < total) {
+                TextView b = new TextView(act);
+                b.setText("\u2922");
+                b.setTextColor(0xFFFFFFFF);
+                b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+                b.setGravity(Gravity.CENTER);
+                b.setContentDescription("Show page " + (idx + 1) + " full screen");
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL);
+                g.setColor(0x99000000);
+                b.setBackground(g);
+                b.setOnClickListener(v -> { if (!turning) host.maximize(idx); });
+                LayoutParams p = new LayoutParams(dp(42), dp(42));
+                p.gravity = Gravity.TOP | Gravity.END;
+                p.setMargins(0, dp(10), dp(10), 0);
+                cell.addView(b, p);
+            }
+            row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+        buttons.addView(row, new LayoutParams(-1, -1));
     }
 
     // ------------------------------------------------------------------ turning the page (it curls like paper)
@@ -185,6 +283,7 @@ final class PaperBook extends FrameLayout {
      */
     private void begin(int target, boolean top, Runnable ready) {
         turning = true;
+        buttons.setVisibility(INVISIBLE);
         curlForward = target > page;
         curlTarget = target;
         float hingeX = spread ? book.getWidth() / 2f : 0f;
@@ -214,6 +313,7 @@ final class PaperBook extends FrameLayout {
     private void startCurl(float hingeX, boolean top, Runnable ready) {
         curl = new CurlView(act, dark);
         book.addView(curl, new LayoutParams(-1, -1));
+        rustle(0.9f);
         curl.post(() -> {
             curl.set(frontBmp, backBmp, hingeX);
             curl.corner(top);
@@ -402,6 +502,8 @@ final class PaperBook extends FrameLayout {
         zp.setNote("Page " + (i + 1) + " \u2022 bringing it in\u2026");
         sheet.addView(zp, new LayoutParams(-1, -1));
         sheet.setTag(zp);
+        zp.setTag(i);
+        zp.setOnDouble((fx, fy) -> { if (!turning) host.doubleTap(i, zp, fx, fy); });
         host.load(i, zp);
         return sheet;
     }

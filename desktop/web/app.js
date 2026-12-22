@@ -184,6 +184,229 @@
   }
   function warm() { for (const k of [S.page - 1, S.page + 1, S.page + 2, S.page + 3]) if (k >= 0 && k < S.pages.length) picture(k); }
 
+  // ---------------------------------------------------------------- 🔊 the sound of a page turning
+  const SOUND = new Audio('page_turn.wav');
+  SOUND.preload = 'auto';
+  /** The rustle of a sheet of newsprint going over, a little different each time, as with real paper. */
+  function rustle(volume) {
+    if (S.settings && S.settings.sound === false) return;
+    try {
+      const a = SOUND.cloneNode();
+      a.volume = volume;
+      a.preservesPitch = false;
+      a.playbackRate = 0.93 + Math.random() * 0.14;
+      a.play().catch(() => {});
+    } catch (e) { /* no sound */ }
+  }
+
+  // ---------------------------------------------------------------- ✂ double-click a story: highlight it and save it
+  /** The saved stories of page i, drawn as highlights with a line round them. */
+  function drawMarks(layer, list, flashId) {
+    layer.textContent = '';
+    for (const s of list) {
+      if (!s.saved) continue;
+      s.r.forEach(([x, y, w, h], k) => {
+        const m = el('div', 'mark' + (k === 0 ? ' tag' : '') + (s.id === flashId ? ' flash' : ''));
+        m.style.left = (x * 100) + '%';
+        m.style.top = (y * 100) + '%';
+        m.style.width = (w * 100) + '%';
+        m.style.height = (h * 100) + '%';
+        layer.appendChild(m);
+      });
+    }
+  }
+  async function loadMarks(i, layer, flashId) {
+    const p = S.pages[i];
+    if (!p) return;
+    const seq = S.seq;
+    const list = await EP.stories(S.paper, S.day, p, false);
+    if (seq === S.seq) drawMarks(layer, list || [], flashId);
+  }
+  /** Where the page picture really is inside its box (it is fitted, with a margin when the shapes differ). */
+  function pictureBox(img) {
+    const r = img.getBoundingClientRect();
+    const nw = img.naturalWidth, nh = img.naturalHeight;
+    if (!nw || !nh) return r;
+    const k = Math.min(r.width / nw, r.height / nh), w = nw * k, h = nh * k;
+    return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+  }
+  function storyAt(list, fx, fy) {
+    let best = null, area = Infinity;
+    for (const s of list) for (const [x, y, w, h] of s.r) {
+      if (fx >= x - 0.004 && fx <= x + w + 0.004 && fy >= y - 0.004 && fy <= y + h + 0.004 && w * h < area) { area = w * h; best = s; }
+    }
+    return best;
+  }
+  /** A double-click on page i: the story there is saved (highlighted) — or unsaved, when it was saved already. */
+  async function storyTap(i, sheet, e) {
+    if (S.turning) return;
+    const img = sheet.querySelector('img');
+    const p = S.pages[i];
+    if (!img || !img.naturalWidth || !p) return;
+    const b = pictureBox(img);
+    const fx = (e.clientX - b.left) / b.width, fy = (e.clientY - b.top) / b.height;
+    if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return;
+    const list = (await EP.stories(S.paper, S.day, p, true)) || [];
+    const st = storyAt(list, fx, fy);
+    if (!st) {
+      toast(list.length ? 'Double-click on a story (its headline, text or picture) to save it.'
+        : S.replica ? 'Stories can be saved from replicas made from now on. Make today\u2019s replica again (\u2699) to save from this one.'
+          : 'Could not read where the stories are on this page. Check the internet and try again.');
+      return;
+    }
+    const r = await EP.toggleStory(S.paper, S.day, i, { id: st.id, t: st.t, r: st.r });
+    if (!r || !r.ok) { toast('The story could not be saved: ' + ((r && r.error) || 'unknown')); return; }
+    // every page on the screen (a story can go on over the page): its saved stories highlighted again
+    document.querySelectorAll('.marks[data-page]').forEach((layer) => loadMarks(Number(layer.dataset.page), layer, r.saved ? st.id : null));
+    toast(r.saved ? '\u2702 Story saved \u2022 \u{1F4DA} My papers \u203A Saved stories' : 'Removed from saved stories');
+  }
+
+  // ---------------------------------------------------------------- ⤢ one page full screen
+  let MV = null;
+  async function openMax(i) {
+    if (MV || !total()) return;
+    const v = el('div', 'maxview');
+    const stage = el('div', 'mvstage'), box = el('div', 'mvpage'), img = el('img'), layer = el('div', 'marks');
+    img.draggable = false;
+    box.append(img, layer);
+    stage.appendChild(box);
+    const min = el('button', 'mvbtn mvmin', '\u2921');
+    min.title = 'Back to the newspaper (Esc)';
+    const pill = el('div', 'mvpill'), prev = el('button', 'mvturn', '\u25C0'), next = el('button', 'mvturn', '\u25B6'), label = el('span', 'mvlabel');
+    prev.title = 'Page before (\u2190)';
+    next.title = 'Page after (\u2192)';
+    pill.append(prev, label, next);
+    const hint = el('div', 'mvhint', 'Scroll the mouse wheel to zoom, drag to move around \u2022 double-click a story to save it');
+    v.append(stage, min, pill, hint);
+    document.body.appendChild(v);
+    MV = { i, zoom: 1, v, stage, box, img, layer, label };
+    try { if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); } catch (e) { /* stays in the window */ }
+    min.onclick = closeMax;
+    prev.onclick = () => maxGo(-1);
+    next.onclick = () => maxGo(1);
+    box.addEventListener('dblclick', (e) => storyTap(MV.i, box, e));
+    stage.addEventListener('wheel', (e) => { e.preventDefault(); maxZoom(MV.zoom * (e.deltaY < 0 ? 1.18 : 1 / 1.18), e.clientX, e.clientY); }, { passive: false });
+    let pan = null;
+    stage.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; pan = { x: e.clientX, y: e.clientY, l: stage.scrollLeft, t: stage.scrollTop }; stage.classList.add('dragging'); });
+    window.addEventListener('pointermove', MV.move = (e) => { if (pan) { stage.scrollLeft = pan.l - (e.clientX - pan.x); stage.scrollTop = pan.t - (e.clientY - pan.y); } });
+    window.addEventListener('pointerup', MV.up = () => { pan = null; stage.classList.remove('dragging'); });
+    window.addEventListener('resize', MV.resize = () => maxLayout());
+    requestAnimationFrame(() => v.classList.add('on'));
+    maxShow();
+  }
+  async function maxShow() {
+    const m = MV;
+    if (!m) return;
+    const n = total(), sec = sectionOf(m.i);
+    m.label.textContent = 'Page ' + (m.i + 1) + ' of ' + n + (sec ? '  \u2022  ' + sec : '');
+    m.layer.dataset.page = String(m.i);
+    m.layer.textContent = '';
+    m.zoom = 1;
+    const d = await picture(m.i);
+    if (MV !== m) return;
+    if (d) { m.img.onload = () => maxLayout(); m.img.src = d; }
+    loadMarks(m.i, m.layer);
+  }
+  function maxLayout() {
+    const m = MV;
+    if (!m || !m.img.naturalWidth) return;
+    const W = m.stage.clientWidth, H = m.stage.clientHeight;
+    const fit = Math.min(W / m.img.naturalWidth, H / m.img.naturalHeight) * 0.98;
+    m.box.style.width = Math.round(m.img.naturalWidth * fit * m.zoom) + 'px';
+    m.box.style.height = Math.round(m.img.naturalHeight * fit * m.zoom) + 'px';
+  }
+  function maxZoom(z, cx, cy) {
+    const m = MV;
+    if (!m || !m.img.naturalWidth) return;
+    z = Math.max(1, Math.min(5, z));
+    const r = m.box.getBoundingClientRect();
+    const fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height;      // the point under the mouse stays put
+    m.zoom = z;
+    maxLayout();
+    const r2 = m.box.getBoundingClientRect();
+    m.stage.scrollLeft += (r2.left + fx * r2.width) - cx;
+    m.stage.scrollTop += (r2.top + fy * r2.height) - cy;
+  }
+  function maxGo(dir) {
+    if (!MV) return;
+    const t = MV.i + dir;
+    if (t < 0 || t >= total()) return;
+    MV.i = t;
+    rustle(0.55);
+    maxShow();
+  }
+  function closeMax() {
+    const m = MV;
+    if (!m) return;
+    MV = null;
+    window.removeEventListener('pointermove', m.move);
+    window.removeEventListener('pointerup', m.up);
+    window.removeEventListener('resize', m.resize);
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* not full screen */ }
+    m.v.classList.remove('on');
+    setTimeout(() => m.v.remove(), 220);
+    // back in the book at the page that was open full screen (a story saved there shows highlighted)
+    S.page = S.spread ? m.i - (m.i % 2) : m.i;
+    show();
+  }
+
+  // ---------------------------------------------------------------- ✂ saved stories
+  async function showStories() {
+    const list = (await EP.storyList()) || [];
+    const box = $('storiesList');
+    box.textContent = '';
+    $('storiesTitle').textContent = '\u2702 Saved stories' + (list.length ? ' (' + list.length + ')' : '');
+    if (!list.length) box.appendChild(el('div', 'small', 'No stories saved yet. Double-click a story on any page of a paper: it is highlighted, and saved here with its pictures. Double-click it again to unsave it.'));
+    for (const it of list) {
+      const r = el('div', 'storyrow');
+      const th = el('div', 'thumb');
+      const words = el('div', 'words');
+      words.append(el('div', 'n', it.title), el('div', 'm', it.paper + ' \u2022 ' + pretty(it.day) + (it.pages && it.pages.length ? ' \u2022 page ' + it.pages.join(', ') : '')));
+      const del = el('button', 'del', '\u2715');
+      del.title = 'Delete this saved story';
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm('Delete the saved story \u201C' + it.title + '\u201D?')) return;
+        await EP.deleteStory(it.key);
+        r.remove();
+        toast('Deleted');
+      };
+      r.append(th, words, del);
+      r.onclick = () => closePop('storiesPop', () => openClip(it));
+      box.appendChild(r);
+      EP.storyPart(it.key, 1, true).then((u) => { if (u) th.style.backgroundImage = 'url(' + u + ')'; });
+    }
+    if (list.length) box.appendChild(el('div', 'small', 'Click a story to read it. \u2715 deletes it.'));
+    pop('storiesPop');
+  }
+  let CV = null;
+  async function openClip(it) {
+    const v = el('div', 'clipview');
+    const col = el('div', 'clipcol');
+    col.append(el('h1', null, it.title), el('div', 'src', it.paper + ' \u2022 ' + pretty(it.day) + (it.pages && it.pages.length ? ' \u2022 page ' + it.pages.join(', ') : '')));
+    for (let n = 1; n <= (it.parts || 1); n++) {
+      const img = el('img');
+      img.title = 'Click to zoom in or out';
+      img.onclick = () => img.classList.toggle('big');
+      col.appendChild(img);
+      EP.storyPart(it.key, n, false).then((u) => { if (u) img.src = u; });
+    }
+    const x = el('button', 'mvbtn mvmin', '\u2715');
+    x.title = 'Close (Esc)';
+    x.onclick = closeClip;
+    v.append(col, x);
+    document.body.appendChild(v);
+    CV = v;
+    requestAnimationFrame(() => v.classList.add('on'));
+  }
+  function closeClip() {
+    const v = CV;
+    if (!v) return;
+    CV = null;
+    v.classList.remove('on');
+    setTimeout(() => v.remove(), 220);
+  }
+
   // ---------------------------------------------------------------- the book
   function wide() { return window.innerWidth > window.innerHeight * 1.05 && window.innerWidth >= 1000; }
   function fitBook() {
@@ -205,12 +428,19 @@
     const img = el('img');
     img.alt = 'Page ' + (i + 1);
     img.draggable = false;
-    sheet.append(wait, img);
+    const marks = el('div', 'marks');
+    marks.dataset.page = String(i);
+    const mx = el('button', 'maxbtn', '\u2922');
+    mx.title = 'Show this page full screen';
+    mx.addEventListener('pointerdown', (e) => e.stopPropagation());
+    mx.onclick = (e) => { e.stopPropagation(); if (!S.turning) openMax(i); };
+    sheet.append(wait, img, marks, mx);
+    loadMarks(i, marks);
     const d = pics.get(i);
     if (d) { img.src = d; wait.remove(); } else {
       picture(i).then((x) => { if (x) { img.src = x; wait.remove(); } else wait.textContent = 'Page ' + (i + 1) + ' could not be brought in. Check the internet.'; });
     }
-    sheet.addEventListener('dblclick', (e) => toggleZoom(sheet, e));
+    sheet.addEventListener('dblclick', (e) => storyTap(i, sheet, e));
     return sheet;
   }
   function npHolder(i) {
@@ -293,6 +523,8 @@
   function begin(target, top) {
     S.turning = true;
     const b = $('book');
+    b.classList.add('turning');
+    rustle(0.9);
     const W = b.clientWidth, H = b.clientHeight;
     const forward = target > S.page;
     const cur = b.firstChild;
@@ -396,6 +628,7 @@
     stay.style.clipPath = 'none';
     b.appendChild(stay);
     S.turning = false;
+    b.classList.remove('turning');
     bar();
   }
   // the mouse (or a finger on a touch screen) on the edge of the page
@@ -483,6 +716,7 @@
     $('setRemake').hidden = isTelegraph();
     $('setTheme').value = S.settings.theme || 'system';
     $('setKeep').value = String(S.settings.keep_days == null ? 14 : S.settings.keep_days);
+    $('setSound').checked = S.settings.sound !== false;
     $('setDelete').textContent = '\u{1F9F9} Delete saved papers (' + (await EP.savedMb()) + ' MB)';
     pop('settingsPop');
   }
@@ -551,6 +785,11 @@
     const box = $('libList');
     box.textContent = '';
     $('libTitle').textContent = '\u{1F4DA} My papers (' + list.length + ')';
+    const nStories = ((await EP.storyList()) || []).length;
+    const sr = el('div', 'row storiesrow');
+    sr.append(el('span', null, '\u2702  Saved stories'), el('span', null, nStories ? nStories + (nStories === 1 ? ' story' : ' stories') : 'none yet'));
+    sr.onclick = () => closePop('libraryPop', showStories);
+    box.appendChild(sr);
     if (!list.length) box.appendChild(el('div', 'small', 'No papers are kept on this PC yet. Open a newspaper and it is kept here.'));
     let day = '', shelf = null;
     for (const it of list) {
@@ -629,7 +868,8 @@
     $('about').textContent = 'The Telegraph, exactly as it was printed, from the paper\u2019s own e-paper (main paper only). '
       + 'Every other newspaper (\u{1F4F0}) is a replica: the app reads the paper\u2019s own website in a hidden window and sets it '
       + 'as printed pages, using only what the website shows for free. Drag the edge of a page '
-      + '(or click \u25B6, or press \u2192) to turn it. Double-click a page to read the small print, and drag to move around it. '
+      + '(or click \u25B6, or press \u2192) to turn it. Click \u2922 on a page to see it full screen (scroll to zoom, drag to move around). '
+      + 'Double-click a story to save it: it is highlighted, and kept in \u{1F4DA} My papers \u203A Saved stories; double-click it again to unsave it. '
       + 'Version ' + i.version + '.';
     $('prev').onclick = () => turn(-1);
     $('next').onclick = () => turn(1);
@@ -641,6 +881,7 @@
     $('setEdition').onchange = async (e) => { S.settings = await EP.setSetting('edition', e.target.value); S.ed = e.target.value; closePop('settingsPop'); pics.clear(); open(null); };
     $('setTheme').onchange = async (e) => { S.settings = await EP.setSetting('theme', e.target.value); applyLook(); };
     $('setKeep').onchange = async (e) => { S.settings = await EP.setSetting('keep_days', Number(e.target.value)); };
+    $('setSound').onchange = async (e) => { S.settings = await EP.setSetting('sound', e.target.checked); if (e.target.checked) rustle(0.9); };
     $('setDelete').onclick = async () => {
       if (!confirm('Delete every saved paper from this PC? Today\u2019s paper is brought in again when you open it.')) return;
       await EP.deleteSaved(); pics.clear(); closePop('settingsPop'); toast('Saved papers deleted'); open(S.wantDay);
@@ -652,6 +893,13 @@
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     document.addEventListener('keydown', (e) => {
+      if (CV) { if (e.key === 'Escape') closeClip(); return; }
+      if (MV) {
+        if (e.key === 'Escape') closeMax();
+        else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); maxGo(1); }
+        else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); maxGo(-1); }
+        return;
+      }
       if (!document.querySelector('.pop:not([hidden])')) {
         if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); turn(1); }
         else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); turn(-1); }

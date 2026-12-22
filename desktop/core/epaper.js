@@ -21,6 +21,7 @@ const edition = (id) => EDITIONS.find((e) => e.id === id) || EDITIONS[0];
 /** The replica edition of a newspaper from papers.json (made from its website), not a printed e-paper. */
 const replicaEdition = (paperId, name) => ({ id: 'r_' + paperId, name, path: null, replica: true });
 const NOT_MADE = 'not made yet';
+const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const pad = (n) => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
@@ -109,7 +110,34 @@ class Epaper {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f + '.part', data);
     fs.renameSync(f + '.part', f);
+    // where each story sits on the page (double-click: highlight and save a story), read once with the page
+    if (!fs.existsSync(this.mapFile(e, day, p))) await this.fetchMap(e, day, p).catch(() => {});
     return f;
+  }
+
+  // ---------------------------------------------------------------- where the stories sit on a page
+  // A replica writes it down itself (N.map). The Telegraph's e-paper marks each story of a printed page as a box on
+  // its own web page of that page: <div class="article-layer art" data-article-id=".." style="top: 7.52%; left: ...">.
+  mapFile(e, day, p) { return path.join(this.dayDir(e, day), p.num + '.map'); }
+  async fetchMap(e, day, p) {
+    const html = await get(SITE + '/' + e.path + '/' + day + '/page-' + p.num + '.html');
+    const out = [];
+    for (const m of html.matchAll(/<div[^>]*class="article-layer art"[^>]*>/g)) {
+      const tag = m[0];
+      const at = (n) => { const x = tag.match(new RegExp('\\s' + n + '="([^"]*)"')); return x ? unesc(x[1]).trim() : ''; };
+      const style = at('style');
+      const pc = (n) => { const x = style.match(new RegExp('(?:^|;|\\s)' + n + '\\s*:\\s*([0-9.]+)%')); return x ? Number(x[1]) / 100 : 0; };
+      const id = at('data-article-id'), w = pc('width'), h = pc('height');
+      if (id && w > 0 && h > 0) out.push({ id, t: at('title'), r: [[pc('left'), pc('top'), w, h]] });
+    }
+    fs.mkdirSync(this.dayDir(e, day), { recursive: true });
+    fs.writeFileSync(this.mapFile(e, day, p), JSON.stringify(out));
+  }
+  /** The stories on a page: [{id, t, r: [[x, y, w, h], ...]}] in fractions of the page. */
+  async stories(e, day, p, fetch) {
+    const f = this.mapFile(e, day, p);
+    if (!fs.existsSync(f) && fetch && !e.replica) await this.fetchMap(e, day, p).catch(() => {});
+    try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (x) { return []; }
   }
 
   cleanup(keepDays) {

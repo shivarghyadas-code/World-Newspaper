@@ -8,7 +8,7 @@
  * The same file runs on the Samsung Tab (in a hidden WebView) and on the Windows PC (in a hidden window). The host
  * gives it the internet and keeps the pages:
  *   host.get(url) -> text ("" when it fails)          host.image(url) -> data: address ("" when it fails)
- *   host.page(num, section, dataUrl)                   host.progress(text, percent)
+ *   host.page(num, section, dataUrl, storiesJson)                  host.progress(text, percent)
  *   host.done(ok, message)
  * Only what the newspaper's website shows for free is used.
  */
@@ -160,6 +160,7 @@
       this.section = section;
       this.top = M;
       this.cols = Array(COLS).fill(M);
+      this.regions = [];        // where each story sits on the page (for double-tap: highlight and save the story)
       newPage();
     }
     colX(c) { return M + c * (COLW + GUT); }
@@ -272,6 +273,12 @@
       ctx.fillText(opts.jump, pg.colX(at.c + s - 1), end);
     }
     end += 34 * K;
+    // remember where this story sits on the page (fractions of the page), all its pieces under one id
+    const top = opts.regionTop != null ? opts.regionTop : at.y;
+    const r4 = (v) => Math.round(v * 10000) / 10000;
+    const box = [r4(x / W), r4(top / H), r4(w / W), r4(Math.max(LEAD, end - 18 * K - top) / H)];
+    const id = String(st.link || st.title || ''), had = pg.regions.find((g) => g.id === id);
+    if (had) had.r.push(box); else pg.regions.push({ id, t: String(st.title || '').slice(0, 200), r: [box] });
     for (let c = at.c; c < at.c + s; c++) pg.cols[c] = end;
     // a thin rule under the story, so stories stand apart
     if (end < pg.bottom() - 40 * K) { ctx.fillStyle = '#B9B2A6'; ctx.fillRect(x, end - 18 * K, w, Math.max(1, 1.5 * K)); }
@@ -483,7 +490,7 @@
           if (r === null) {
             if (span > 1 && pg.slot(1) && pg.bottom() - pg.slot(1).y > LEAD * 10) { span = 1; continue; }
             folio(pg, paper);
-            await host.page(pg.num, startOf[pg.section] === pg.num ? pg.section : '', cv.toDataURL('image/jpeg', 0.9));
+            await host.page(pg.num, startOf[pg.section] === pg.num ? pg.section : '', cv.toDataURL('image/jpeg', 0.9), JSON.stringify(pg.regions));
             num++;
             pg = new Page(num, sec.name);
             runningHead(pg, paper, day);
@@ -496,7 +503,7 @@
         first = false;
       }
       folio(pg, paper);
-      await host.page(pg.num, startOf[pg.section] === pg.num ? pg.section : '', cv.toDataURL('image/jpeg', 0.9));
+      await host.page(pg.num, startOf[pg.section] === pg.num ? pg.section : '', cv.toDataURL('image/jpeg', 0.9), JSON.stringify(pg.regions));
       say('Setting the pages \u2022 ' + sec.name, 82 + 14 * live.indexOf(sec) / live.length);
     }
 
@@ -552,7 +559,7 @@
       }
     }
     folio(front, paper);
-    await host.page(1, 'Front Page', cv.toDataURL('image/jpeg', 0.9));
+    await host.page(1, 'Front Page', cv.toDataURL('image/jpeg', 0.9), JSON.stringify(front.regions));
     say('The paper is ready', 100);
     host.done(true, '');
   }
@@ -620,7 +627,7 @@
     ctx = cv.getContext('2d');
     const color = paper.color || '#1E3A8A';
     let k = 0;            // pages are handed over as soon as they are drawn: 1, 2, 3 ... (the printed number is on each page)
-    const give = (label) => host.page(++k, label, cv.toDataURL('image/jpeg', 0.9));
+    const give = (label, pg) => host.page(++k, label, cv.toDataURL('image/jpeg', 0.9), JSON.stringify(pg ? pg.regions : []));
     const pages = [...new Set(stories.map((s) => s.page))].sort((a, b) => a - b);
 
     // ------------------------------------------------ the front page, laid out the way this paper lays it out
@@ -742,7 +749,7 @@
         ly += 110 * K;
       }
       front.cols[1] = front.cols[2] = front.cols[3] = ly;
-      setStory(front, lead, 3, { noHead: true, photo: false, maxLines: 18, jump: 'Continued on page ' + (pages.find((p) => p > 1) || 2) + '  \u25B6', color });
+      setStory(front, lead, 3, { noHead: true, regionTop: y, photo: false, maxLines: 18, jump: 'Continued on page ' + (pages.find((p) => p > 1) || 2) + '  \u25B6', color });
       for (const s of p1.slice(1)) {
         const o = { photo: !!s.pic, maxLines: 14, jump: '', color, kicker: '' };
         if (setStory(front, s, s.pic ? 2 : 1, o) !== null) continue;
@@ -751,7 +758,7 @@
       }
     }
     folio(front, paper);
-    await give('Front Page');
+    await give('Front Page', front);
     say('Setting the pages \u2022 front page', 84);
 
     // ------------------------------------------------ every other page, with the stories printed on it
@@ -776,7 +783,7 @@
           if (r === null) {
             if (span > 1 && pg.slot(1) && pg.bottom() - pg.slot(1).y > LEAD * 10) { span = 1; continue; }
             folioPrint(pg, paper, pn, part);
-            await give(part === 0 ? label : '');
+            await give(part === 0 ? label : '', pg);
             part++;
             pg = new Page(pn, label);
             runningHead(pg, paper, day);
@@ -789,7 +796,7 @@
         first = false;
       }
       folioPrint(pg, paper, pn, part);
-      await give(part === 0 ? label : '');
+      await give(part === 0 ? label : '', pg);
       say('Setting the pages \u2022 page ' + pn, 84 + 14 * pages.indexOf(pn) / pages.length);
     }
     say('The paper is ready', 100);

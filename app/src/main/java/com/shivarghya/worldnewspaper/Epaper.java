@@ -180,6 +180,11 @@ final class Epaper {
             o.write(data);
         }
         if (!tmp.renameTo(f)) throw new IOException("could not save the page");
+        // where each story sits on the page (for double-tap: highlight and save a story), read once with the page
+        File map = new File(f.getParentFile(), p.num + ".map");
+        if (!map.exists()) {
+            try { Stories.fetchTelegraph(is, p, map); } catch (IOException | RuntimeException ignored) { /* read later, when a story is tapped */ }
+        }
         return f;
     }
 

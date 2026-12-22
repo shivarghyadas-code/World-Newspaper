@@ -10,7 +10,7 @@ const ask = (kind, url) => new Promise((res) => { const id = nextId++; waiting[i
 const host = {
   get: (u) => ask('text', u),
   image: (u) => ask('image', u),
-  page: async (n, s, d) => Native.page(n, s, d),
+  page: async (n, s, d, m) => Native.page(n, s, d, m || '[]'),
   progress: (t, p) => Native.progress(t, p),
   done: (ok, m) => Native.done(ok, m || ''),
 };

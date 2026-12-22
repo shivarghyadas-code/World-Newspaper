@@ -84,8 +84,14 @@ final class Replica {
             }
 
             @JavascriptInterface
-            public void page(int num, String section, String dataUrl) {
+            public void page(int num, String section, String dataUrl, String stories) {
                 try {
+                    // where each story sits on the page (for double-tap: highlight and save a story)
+                    if (stories != null && stories.startsWith("[")) {
+                        try (FileOutputStream o = new FileOutputStream(new File(dir, num + ".map"))) {
+                            o.write(stories.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                    }
                     int comma = dataUrl.indexOf(',');
                     byte[] b = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
                     try (FileOutputStream o = new FileOutputStream(new File(dir, num + ".img"))) {
